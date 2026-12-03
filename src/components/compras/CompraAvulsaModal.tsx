@@ -33,6 +33,7 @@ const COST_CATEGORIES: CostCategory[] = [
   'Descartáveis',
   'Decoração',
   'Operacional',
+  'Eventos',
 ]
 
 const avulsaSchema = z.object({
@@ -47,6 +48,7 @@ const avulsaSchema = z.object({
     'Descartáveis',
     'Decoração',
     'Operacional',
+    'Eventos',
   ]),
   date: z.string().min(1, 'Data é obrigatória'),
   nota_fiscal: z.string().optional(),

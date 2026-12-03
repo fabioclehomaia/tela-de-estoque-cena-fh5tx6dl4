@@ -8,6 +8,8 @@ import { Product } from './products'
  */
 export interface EventStockExit {
   id: string
+  collectionId: string
+  collectionName: string
   event_name: string
   event_date: string // yyyy-MM-dd HH:mm:ss.SSSZ
   product: string
