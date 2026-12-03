@@ -20,6 +20,7 @@ export interface Product {
     | 'Descartáveis'
     | 'Decoração'
     | 'Operacional'
+    | 'Eventos'
   created: string
   updated: string
   expand?: {

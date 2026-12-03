@@ -11,6 +11,7 @@ export type CostCategory =
   | 'Descartáveis'
   | 'Decoração'
   | 'Operacional'
+  | 'Eventos'
 
 export interface Compra {
   id: string
