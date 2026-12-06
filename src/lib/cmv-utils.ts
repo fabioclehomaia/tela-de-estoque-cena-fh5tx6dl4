@@ -4,7 +4,8 @@ import { Compra } from '@/services/compras'
 import { Product } from '@/services/products'
 import { isProcessedProduct } from '@/lib/processed-products'
 import { StockAdjustment } from '@/services/stock_adjustments'
-import { getStockAtDate } from '@/lib/stock-time-machine'
+import { EventStockExit } from '@/services/event_stock_exits'
+import { getStockAtDate, getEventExitsInRange } from '@/lib/stock-time-machine'
 
 export { getStockAtDate }
 
@@ -60,6 +61,7 @@ export function calculateProductConsumption(
   startDate: Date,
   endDate: Date,
   adjustments: StockAdjustment[] = [],
+  eventExits: EventStockExit[] = [],
 ): ProductConsumptionDetail {
   const matchingCompras = compras.filter((c) => {
     if (c.product_id !== product.id) return false
@@ -104,13 +106,32 @@ export function calculateProductConsumption(
     }
   }
 
-  const estoqueInicialQtd = getStockAtDate(product.id, startDate, levels, counts, adjustments)
-  const estoqueFinalQtd = getStockAtDate(product.id, endDate, levels, counts, adjustments)
+  const estoqueInicialQtd = getStockAtDate(
+    product.id,
+    startDate,
+    levels,
+    counts,
+    adjustments,
+    eventExits,
+  )
+  const estoqueFinalQtd = getStockAtDate(
+    product.id,
+    endDate,
+    levels,
+    counts,
+    adjustments,
+    eventExits,
+  )
+
+  // Saídas para evento DENTRO do período: o estoque final já caiu com elas,
+  // mas o custo não é consumo do restaurante (vai para a fonte "Eventos") —
+  // devolvemos a quantidade ao consumo apurado para não inflar o CMV.
+  const exitsInRangeQtd = getEventExitsInRange(eventExits, product.id, startDate, endDate)
 
   const estoqueInicial = estoqueInicialQtd * unitPrice
   const estoqueFinal = estoqueFinalQtd * unitPrice
-  const consumoQtd = estoqueInicialQtd + comprasQtd - estoqueFinalQtd
-  const consumoValor = estoqueInicial + productCompras - estoqueFinal
+  const consumoQtd = estoqueInicialQtd + comprasQtd - estoqueFinalQtd - exitsInRangeQtd
+  const consumoValor = estoqueInicial + productCompras - estoqueFinal - exitsInRangeQtd * unitPrice
 
   return {
     product,
@@ -135,6 +156,7 @@ export function calculateCMV(
   startDate: Date,
   endDate: Date,
   adjustments: StockAdjustment[] = [],
+  eventExits: EventStockExit[] = [],
 ): CMVResult {
   // Produtos PROCESSADOS (produzidos na cozinha) entram no CMV pela matéria-
   // prima: excluídos do breakdown e, portanto, de todos os totais.
@@ -144,8 +166,23 @@ export function calculateCMV(
 
   const breakdown = cmvProducts.map((product) => {
     const unitPrice = product.price || 0
-    const estoqueInicialQtd = getStockAtDate(product.id, startDate, levels, counts, adjustments)
-    const estoqueFinalQtd = getStockAtDate(product.id, endDate, levels, counts, adjustments)
+    const estoqueInicialQtd = getStockAtDate(
+      product.id,
+      startDate,
+      levels,
+      counts,
+      adjustments,
+      eventExits,
+    )
+    const estoqueFinalQtd = getStockAtDate(
+      product.id,
+      endDate,
+      levels,
+      counts,
+      adjustments,
+      eventExits,
+    )
+    const exitsInRangeQtd = getEventExitsInRange(eventExits, product.id, startDate, endDate)
 
     const matchingCompras = compras.filter((c) => {
       if (c.product_id !== product.id) return false
@@ -161,8 +198,10 @@ export function calculateCMV(
 
     const estoqueInicial = estoqueInicialQtd * unitPrice
     const estoqueFinal = estoqueFinalQtd * unitPrice
-    const cmv = estoqueInicial + productCompras - estoqueFinal
-    const consumoQtd = estoqueInicialQtd + comprasQtd - estoqueFinalQtd
+    // A saída para evento derruba o estoque final, mas o custo dela não é CMV:
+    // desconta a quantidade saída para evento do consumo apurado do período.
+    const cmv = estoqueInicial + productCompras - estoqueFinal - exitsInRangeQtd * unitPrice
+    const consumoQtd = estoqueInicialQtd + comprasQtd - estoqueFinalQtd - exitsInRangeQtd
 
     return {
       product,
