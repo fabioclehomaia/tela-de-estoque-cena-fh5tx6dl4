@@ -240,11 +240,13 @@ export default function Purchases() {
         // Destaca a compra nova na listagem (o modal fecha logo abaixo)
         setRecentCompraId(created.id)
 
-        // Atualizar preço médio ponderado do produto (apenas na criação de nova compra)
+        // Atualizar preço médio ponderado do produto (apenas na criação de nova
+        // compra). Compras da fonte "Eventos" ficam FORA da média ponderada.
         let priceUpdateWarning = false
+        const costCat = created.cost_category || 'CMV'
         try {
           const product = products.find((p) => p.id === data.product_id)
-          if (product) {
+          if (product && costCat !== 'Eventos') {
             const allLevels = await getInventoryLevels()
             const productLevels = allLevels.filter((l) => l.product_id === product.id)
             const volumeAntigo = productLevels.reduce((sum, l) => sum + (l.quantity || 0), 0)

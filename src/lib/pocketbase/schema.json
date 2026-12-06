@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T23:14:51.019Z",
+  "generatedAt": "2026-12-06T12:27:42.039Z",
   "collections": [
     {
       "name": "users",
@@ -630,7 +630,8 @@
             "Limpeza",
             "Descartáveis",
             "Decoração",
-            "Operacional"
+            "Operacional",
+            "Eventos"
           ]
         },
         {
@@ -760,6 +761,74 @@
         "CREATE INDEX idx_stock_adjustments_product ON stock_adjustments (product)",
         "CREATE INDEX idx_stock_adjustments_count ON stock_adjustments (count)",
         "CREATE INDEX idx_stock_adjustments_date ON stock_adjustments (adjustment_date)"
+      ]
+    },
+    {
+      "name": "event_stock_exits",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != ''",
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "event_name",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "event_date",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "product",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "products"
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "unit_price",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_value",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created_by",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_event_stock_exits_product ON event_stock_exits (product)",
+        "CREATE INDEX idx_event_stock_exits_date ON event_stock_exits (event_date)"
       ]
     }
   ]
