@@ -1,6 +1,7 @@
 import { InventoryLevel } from '@/services/inventory_levels'
 import { InventoryCount } from '@/services/inventory_counts'
 import { StockAdjustment } from '@/services/stock_adjustments'
+import { EventStockExit } from '@/services/event_stock_exits'
 
 /** Data de uma contagem/ajuste (campos "yyyy-MM-dd HH:mm:ss.SSSZ" ou ISO). */
 const parseDbDate = (s: string): Date => new Date(String(s).replace(' ', 'T'))
@@ -30,16 +31,42 @@ export const getLatestAdjustmentForCount = (
 }
 
 /**
+ * Quantidade retirada para evento do produto ENTRE a data-alvo e hoje
+ * (event_date > date). A saída para evento NÃO altera o nível gravado
+ * (inventory_levels): ela é uma fonte retroativa própria, como os ajustes.
+ * Ou seja: para reconstruir o estoque de uma data passada, o que saiu para
+ * evento DEPOIS dessa data precisa ser devolvido ao cálculo.
+ */
+export const getEventExitsAfter = (
+  exits: EventStockExit[],
+  productId: string,
+  date: Date,
+): number => {
+  let total = 0
+  for (const e of exits) {
+    if (e.product !== productId) continue
+    const exitDate = parseDbDate(e.event_date)
+    if (exitDate > date) total += e.quantity || 0
+  }
+  return total
+}
+
+/**
  * Estoque físico do produto na data informada: nível atual (inventory_levels)
  * reconstruído com TODAS as correções retroativas posteriores à data.
  *
- * Fonte das correções (em ordem decrescente de prioridade):
+ * Fontes das correções (em ordem decrescente de prioridade):
  *  1. stock_adjustments — delta do ajuste pela DATA DA CONTAGEM retificada
  *     (adjustment_date), mesmo que o ajuste tenha sido gravado depois;
- *  2. diferença da própria contagem (counted − previous), como hoje.
+ *  2. event_stock_exits — saída para evento com event_date posterior à data:
+ *     devolve ao estoque histórico o que foi retirado depois;
+ *  3. diferença da própria contagem (counted − previous), como hoje.
  *
  * Assim, um ajuste cuja contagem é DENTRO do período apurado altera o estoque
- * inicial e/ou final daquele período automaticamente — o CMV retroativo.
+ * inicial e/ou final daquele período automaticamente — o CMV retroativo. E a
+ * saída para evento cai do estoque ATUAL (nível gravado não muda; os relatórios
+ * subtraem as saídas), mas não distorce o CMV: o consumo apurado no período
+ * desconta o que foi retirado para evento.
  */
 export function getStockAtDate(
   productId: string,
@@ -47,10 +74,22 @@ export function getStockAtDate(
   levels: InventoryLevel[],
   counts: InventoryCount[],
   adjustments: StockAdjustment[] = [],
+  eventExits: EventStockExit[] = [],
 ): number {
-  const currentStock = levels
-    .filter((l) => l.product_id === productId)
-    .reduce((sum, l) => sum + (l.quantity || 0), 0)
+  // Nível gravado já aparece líquido das saídas para evento nos relatórios
+  // (Estoque Atual), então aqui não descontamos de novo o total: descontamos
+  // apenas as saídas com event_date <= date, e as posteriores voltam.
+
+  // 1. Saídas para evento anteriores ou no próprio dia da data-alvo: fazem
+  //    parte do estoque daquela data (já saíram).
+  const exitsUpToDate = eventExits
+    .filter((e) => e.product === productId && parseDbDate(e.event_date) <= date)
+    .reduce((sum, e) => sum + (e.quantity || 0), 0)
+
+  const currentStock =
+    levels
+      .filter((l) => l.product_id === productId)
+      .reduce((sum, l) => sum + (l.quantity || 0), 0) - exitsUpToDate
 
   // Correções de contagens posteriores à data, já consolidando o ajuste
   // (quando existir) no lugar da diferença bruta counted − previous.
@@ -68,4 +107,25 @@ export function getStockAtDate(
   }
 
   return currentStock + retrospective
+}
+
+/**
+ * Quantidade total retirada para eventos do produto DENTRO do intervalo
+ * [startDate, endDate] — usada para compensar o consumo apurado (CMV):
+ * o que saiu para evento não é consumo de restaurante, e o custo vai para a
+ * fonte "Eventos", não para CMV.
+ */
+export function getEventExitsInRange(
+  exits: EventStockExit[],
+  productId: string,
+  startDate: Date,
+  endDate: Date,
+): number {
+  let total = 0
+  for (const e of exits) {
+    if (e.product !== productId) continue
+    const d = parseDbDate(e.event_date)
+    if (d >= startDate && d <= endDate) total += e.quantity || 0
+  }
+  return total
 }
