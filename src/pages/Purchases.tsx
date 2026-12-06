@@ -20,9 +20,11 @@ import { getInventoryLevels } from '@/services/inventory_levels'
 import { getFornecedores, Fornecedor } from '@/services/fornecedores'
 import { getProductPriceHistory, ProductPriceHistory } from '@/services/product_price_history'
 import { Badge } from '@/components/ui/badge'
+import { Card, CardContent } from '@/components/ui/card'
 import { InactiveProductMark } from '@/components/shared/InactiveProductMark'
 import { CompraAvulsaModal } from '@/components/compras/CompraAvulsaModal'
 import { InvoiceMirrorModal } from '@/components/compras/InvoiceMirrorModal'
+import { EventosSummaryCard } from '@/components/compras/EventosSummaryCard'
 import { BatchEntryModal, BatchSeed } from '@/components/compras/BatchEntryModal'
 import { ProductSearchCombobox } from '@/components/compras/ProductSearchCombobox'
 import { isProcessedCompra } from '@/lib/processed-products'
@@ -36,6 +38,12 @@ import {
   countActiveFilters,
 } from '@/lib/purchases-filter'
 import { downloadPurchasesCsv } from '@/lib/purchases-export'
+import {
+  EVENTOS_CATEGORY,
+  EventPurchasesSummary,
+  buildEventosCsvSections,
+  buildEventosSummary,
+} from '@/lib/eventos-purchases'
 import { useRealtime } from '@/hooks/use-realtime'
 import { extractFieldErrors, getErrorMessage } from '@/lib/pocketbase/errors'
 import { toast } from 'sonner'
@@ -190,15 +198,29 @@ export default function Purchases() {
 
   const activeFiltersCount = countActiveFilters(filters)
 
+  // Resumo de Eventos (itens 1 e 2 do checklist): visível quando o filtro de
+  // categoria está em 'Eventos' — total gasto no período + quantidade por produto.
+  const isEventosFilter = filters.costCategory === EVENTOS_CATEGORY
+  const eventosSummary = useMemo(
+    () => (isEventosFilter ? buildEventosSummary(filteredCompras, productsMap) : null),
+    [isEventosFilter, filteredCompras, productsMap],
+  )
+
   const handleExportCsv = () => {
-    if (filteredCompras.length === 0) {
+    if (filteredCompras.length === 0 && !eventosSummary) {
       toast.warning('Nenhuma compra para exportar com os filtros atuais.')
       return
     }
 
     try {
       setIsExporting(true)
-      downloadPurchasesCsv(filteredCompras, filters, productsMap, suppliersMap)
+      downloadPurchasesCsv(
+        filteredCompras,
+        filters,
+        productsMap,
+        suppliersMap,
+        buildEventosCsvSections(filteredCompras, productsMap),
+      )
       toast.success(
         `Relatório exportado com sucesso! (${filteredCompras.length} ${filteredCompras.length === 1 ? 'registro' : 'registros'})`,
       )
@@ -574,6 +596,9 @@ export default function Purchases() {
           </Dialog>
         </div>
       </div>
+      {/* Resumo de Eventos: total gasto + quantidade por produto no período */}
+      {eventosSummary && <EventosSummaryCard summary={eventosSummary} />}
+
       {/* Barra de Filtros e Exportação */}
       {compras.length > 0 && (
         <PurchasesFilterBar

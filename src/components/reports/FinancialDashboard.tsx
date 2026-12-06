@@ -47,6 +47,7 @@ import { PeriodSelector, PeriodRange } from '@/components/shared/PeriodSelector'
 import { InactiveProductMark } from '@/components/shared/InactiveProductMark'
 import { calculateProductConsumption } from '@/lib/cmv-utils'
 import { useStockAdjustments } from '@/hooks/use-stock-adjustments'
+import { useEventStockExits } from '@/hooks/use-event-stock-exits'
 import { isProcessedProduct } from '@/lib/processed-products'
 
 const formatCurrency = (v: number) =>
@@ -69,6 +70,7 @@ const COST_CATEGORIES = [
   'Descartáveis',
   'Decoração',
   'Operacional',
+  'Eventos',
 ]
 
 const PIE_COLORS = [
@@ -80,6 +82,7 @@ const PIE_COLORS = [
   '#ec4899',
   '#14b8a6',
   '#6366f1',
+  '#f97316',
 ]
 
 const safeDate = (s: string) => new Date(s.split(' ')[0])
@@ -119,6 +122,9 @@ export function FinancialDashboard({
   // Ajustes de estoque entram no consumo real pela data da contagem retificada
   // (CMV retroativo), no modo "Consumo Real".
   const { adjustments } = useStockAdjustments()
+  // Saídas para evento: derrubam o estoque final, mas não são consumo do
+  // restaurante (a saída vai para a fonte de custo "Eventos").
+  const { exits: eventExits } = useEventStockExits()
 
   useEffect(() => {
     const load = async () => {
@@ -242,6 +248,7 @@ export function FinancialDashboard({
                 sStart,
                 sEnd,
                 adjustments,
+                eventExits,
               )
               return {
                 product: p,
@@ -269,6 +276,7 @@ export function FinancialDashboard({
     levels,
     counts,
     adjustments,
+    eventExits,
     period,
     selectedCategories,
     selectedCategoryIds,

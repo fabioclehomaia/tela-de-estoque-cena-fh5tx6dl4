@@ -82,6 +82,7 @@ import { getProductPriceHistory, ProductPriceHistory } from '@/services/product_
 import { useAuth } from '@/hooks/use-auth'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useRecentAdjustments } from '@/hooks/use-recent-adjustments'
+import { useEventStockExits } from '@/hooks/use-event-stock-exits'
 import { getAdjustmentDelta } from '@/lib/stock-time-machine'
 import type { RecordModel } from 'pocketbase'
 import pb from '@/lib/pocketbase/client'
@@ -203,6 +204,9 @@ export default function Reports() {
   // Ajustes de estoque: carregados uma vez e mantidos ao vivo por realtime.
   // O Estoque Atual aplica o delta do ajuste mais recente sobre o nível contado.
   const { latestAdjustmentByProduct } = useRecentAdjustments()
+  // Saídas para evento abatem o estoque atual do produto (fonte retroativa,
+  // como os ajustes: inventory_levels guardam o valor contado).
+  const { exitQuantityByProduct: eventExitQtyByProduct } = useEventStockExits()
 
   // Realtime: produtos (nome, preço unitário, ativo) — merge incremental, sem
   // recarregar tudo. Uma compra retificada reflete no valor em estoque na hora.
@@ -570,6 +574,13 @@ export default function Reports() {
       if (adj) item.total += getAdjustmentDelta(adj)
     })
 
+    // Saídas para evento: subtraem a quantidade retirada do estoque atual do
+    // produto (ex.: saída de 58 ovos deixa o estoque em 2).
+    map.forEach((item) => {
+      const exited = eventExitQtyByProduct.get(item.id)
+      if (exited) item.total -= exited
+    })
+
     let arr = Array.from(map.values())
 
     // Valor em estoque por linha (quantidade filtrada × preço unitário), na
@@ -611,6 +622,7 @@ export default function Reports() {
     subareas,
     areas,
     latestAdjustmentByProduct,
+    eventExitQtyByProduct,
     searchQuery,
     selectedCategoryIds,
     areaId,

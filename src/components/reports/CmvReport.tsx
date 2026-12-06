@@ -39,6 +39,7 @@ import { getProducts, Product } from '@/services/products'
 import { InactiveProductMark } from '@/components/shared/InactiveProductMark'
 import { AdjustedProductMark } from '@/components/shared/AdjustedProductMark'
 import { useStockAdjustments } from '@/hooks/use-stock-adjustments'
+import { useEventStockExits } from '@/hooks/use-event-stock-exits'
 import { getCompras, Compra } from '@/services/compras'
 import { getInventoryLevels, InventoryLevel } from '@/services/inventory_levels'
 import { InventoryCount } from '@/services/inventory_counts'
@@ -99,6 +100,8 @@ export function CmvReport({ selectedCategoryIds = [], onPeriodChange }: CmvRepor
   // Contagens: apenas os últimos 60 dias do servidor + realtime incremental.
   const { counts } = useInventoryCounts()
   const { adjustments, loading: adjustmentsLoading } = useStockAdjustments()
+  // Saídas para evento: derrubam o estoque, mas o custo não entra no CMV.
+  const { exits: eventExits } = useEventStockExits()
 
   useEffect(() => {
     const load = async () => {
@@ -167,8 +170,18 @@ export function CmvReport({ selectedCategoryIds = [], onPeriodChange }: CmvRepor
       safeDate(startDate),
       safeDate(endDate),
       adjustments,
+      eventExits,
     )
-  }, [categoryFilteredProducts, compras, levels, counts, startDate, endDate, adjustments])
+  }, [
+    categoryFilteredProducts,
+    compras,
+    levels,
+    counts,
+    startDate,
+    endDate,
+    adjustments,
+    eventExits,
+  ])
 
   // CMV TOTAL do período, calculado sobre TODOS os produtos — independe dos
   // filtros de categoria/busca. É o contexto contra o qual medimos a seleção.
@@ -182,8 +195,9 @@ export function CmvReport({ selectedCategoryIds = [], onPeriodChange }: CmvRepor
       safeDate(startDate),
       safeDate(endDate),
       adjustments,
+      eventExits,
     )
-  }, [products, compras, levels, counts, startDate, endDate, adjustments])
+  }, [products, compras, levels, counts, startDate, endDate, adjustments, eventExits])
 
   const hasActiveFilter = selectedCategoryIds.length > 0 || productSearch.trim().length > 0
 

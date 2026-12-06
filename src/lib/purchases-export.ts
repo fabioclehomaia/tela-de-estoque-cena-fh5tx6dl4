@@ -37,6 +37,8 @@ export function buildPurchasesCsvContent(
   filters: PurchasesFilterState,
   productsMap: Map<string, Product>,
   suppliersMap: Map<string, Fornecedor>,
+  /** Seções extras (ex.: resumo da categoria Eventos) anexadas ao final do arquivo. */
+  extraSections?: string[],
 ): string {
   const rows: string[] = []
 
@@ -240,6 +242,10 @@ export function buildPurchasesCsvContent(
       .join(';'),
   )
 
+  if (extraSections && extraSections.length > 0) {
+    rows.push(...extraSections)
+  }
+
   return rows.join('\r\n')
 }
 
@@ -248,8 +254,15 @@ export function downloadPurchasesCsv(
   filters: PurchasesFilterState,
   productsMap: Map<string, Product>,
   suppliersMap: Map<string, Fornecedor>,
+  extraSections?: string[],
 ) {
-  const content = buildPurchasesCsvContent(filteredCompras, filters, productsMap, suppliersMap)
+  const content = buildPurchasesCsvContent(
+    filteredCompras,
+    filters,
+    productsMap,
+    suppliersMap,
+    extraSections,
+  )
   // BOM UTF-8 (\uFEFF) para garantir abertura direta e correta de caracteres com acentos no Excel
   const blob = new Blob([new Uint8Array([0xef, 0xbb, 0xbf]), content], {
     type: 'text/csv;charset=utf-8;',
