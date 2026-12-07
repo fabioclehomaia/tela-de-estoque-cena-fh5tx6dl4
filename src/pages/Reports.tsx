@@ -1639,6 +1639,7 @@ export default function Reports() {
                       <SelectItem value="_all_">Todos</SelectItem>
                       <SelectItem value="adjustment">Ajuste</SelectItem>
                       <SelectItem value="variation">Variação de contagem</SelectItem>
+                      <SelectItem value="event_exit">Saída para evento</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

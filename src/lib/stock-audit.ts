@@ -1,5 +1,6 @@
 import { format, parseISO } from 'date-fns'
 import { InventoryCount } from '@/services/inventory_counts'
+import { EventStockExit } from '@/services/event_stock_exits'
 
 const safeDate = (s: string) => parseISO(String(s).replace(' ', 'T'))
 
@@ -141,7 +142,7 @@ export const AUDIT_REASON_LABEL: Record<AuditFlagReason, string> = {
 
 export interface AuditEvent {
   id: string
-  type: 'adjustment' | 'variation'
+  type: 'adjustment' | 'variation' | 'event_exit'
   /** Data do evento (da contagem retificada, ou da contagem sinalizada). */
   date: Date
   productName: string
@@ -168,6 +169,8 @@ export interface AuditEvent {
   /** Variações: classificação da suspeita. */
   flagReason?: AuditFlagReason
   deltaPercent?: number | null
+  /** Saídas para evento: nome do evento e data registrada na saída. */
+  eventName?: string
   /** Id da subárea onde o evento aconteceu (para os filtros de área/subárea). */
   subareaRefId: string
 }
@@ -181,6 +184,10 @@ export const buildAuditEvents = (
   variations: CountVariationFlag[],
   /** Mapa opcional: id da contagem -> usuário que a realizou (para o rastro dos ajustes). */
   countUsers?: Map<string, { name?: string; email?: string }>,
+  /** Saídas para evento (coleção event_stock_exits) — viram eventos próprios. */
+  eventExits?: EventStockExit[],
+  /** Mapa id do produto -> nome/unidade/ativo (a coleção de saídas guarda só o id). */
+  productInfoById?: Map<string, { name: string; unit: string; active?: boolean }>,
 ): AuditEvent[] => {
   const events: AuditEvent[] = []
 
@@ -210,6 +217,34 @@ export const buildAuditEvents = (
       newQuantity: adj.corrected_quantity,
       delta: adj.corrected_quantity - adj.original_quantity,
       reason: adj.reason || '',
+    })
+  }
+
+  for (const x of eventExits || []) {
+    // A coleção expande product/created_by no serviço; realtime pode trazer o
+    // registro cru, então o nome/unidade também vem do mapa de produtos.
+    const product = x.expand?.product
+    const info = productInfoById?.get(x.product)
+    const createdBy = x.expand?.created_by
+    const exitDate = x.event_date || x.created
+    events.push({
+      id: `exit-${x.id}`,
+      type: 'event_exit',
+      date: safeDate(exitDate),
+      productName: info?.name || product?.name || 'Produto removido',
+      productActive: info ? info.active !== false : product ? product.active !== false : true,
+      productId: x.product,
+      unit: info?.unit || product?.unit || '',
+      categoryName: '',
+      areaName: '',
+      subareaName: '',
+      subareaRefId: '',
+      countedBy: createdBy?.name || createdBy?.email || '—',
+      countedAt: exitDate,
+      previousQuantity: 0,
+      newQuantity: -(x.quantity || 0),
+      delta: -(x.quantity || 0),
+      eventName: x.event_name || '',
     })
   }
 

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { RecordModel, RecordSubscription } from 'pocketbase'
 import { endOfDay, startOfDay } from 'date-fns'
 import {
   AlertTriangle,
   Calendar as CalendarIcon,
+  CalendarX2,
   ClipboardCheck,
   Loader2,
   Scale,
@@ -23,8 +25,10 @@ import {
 import { getStockAdjustments, StockAdjustment } from '@/services/stock_adjustments'
 import { InventoryCount, getInventoryCountsRange } from '@/services/inventory_counts'
 import { getSubareas, Subarea } from '@/services/inventory'
-import { getInventoryLevels, InventoryLevel } from '@/services/inventory_levels'
+import { getInventoryLevels } from '@/services/inventory_levels'
+import type { InventoryLevel } from '@/services/inventory_levels'
 import { useRecentAdjustments } from '@/hooks/use-recent-adjustments'
+import { getProducts, Product } from '@/services/products'
 import { useEventStockExits } from '@/hooks/use-event-stock-exits'
 import { useCurrentStock } from '@/hooks/use-current-stock'
 import { useRealtime } from '@/hooks/use-realtime'
@@ -39,6 +43,12 @@ import {
   formatAuditDate,
   formatAuditDateTime,
 } from '@/lib/stock-audit'
+
+const AUDIT_EVENT_TYPE_LABEL: Record<AuditEvent['type'], string> = {
+  adjustment: 'Ajuste',
+  variation: 'Variação',
+  event_exit: 'Saída evento',
+}
 
 const safeDate = (s: string) => new Date(String(s).replace(' ', 'T'))
 
@@ -76,6 +86,7 @@ export default function StockAuditReport({
   const [adjustments, setAdjustments] = useState<StockAdjustment[]>([])
   const [counts, setCounts] = useState<InventoryCount[]>([])
   const [subareas, setSubareas] = useState<Subarea[]>([])
+  const [products, setProducts] = useState<Product[]>([])
   const [levels, setLevels] = useState<InventoryLevel[]>([])
   const requestedPeriodRef = useRef(false)
   const cancelledRef = useRef(false)
@@ -84,7 +95,7 @@ export default function StockAuditReport({
   // ajuste mais recente − saídas para evento. A coluna "Estoque Atual" da
   // auditoria mostra o MESMO total consolidado da aba Estoque Atual.
   // Níveis ao vivo: uma compra retificada reflete na coluna Estoque Atual na hora.
-  const onLevelsEvent = useCallback((e: any) => {
+  const onLevelsEvent = useCallback((e: RecordSubscription<InventoryLevel>) => {
     if (e.action === 'delete') {
       setLevels((prev) => prev.filter((l) => l.id !== e.record.id))
     } else {
@@ -95,9 +106,9 @@ export default function StockAuditReport({
       })
     }
   }, [])
-  useRealtime<InventoryLevel>('inventory_levels', onLevelsEvent)
+  useRealtime<RecordModel & InventoryLevel>('inventory_levels', onLevelsEvent)
   const { latestAdjustmentByProduct } = useRecentAdjustments()
-  const { exitQuantityByProduct: eventExitQtyByProduct } = useEventStockExits()
+  const { exits, exitQuantityByProduct: eventExitQtyByProduct } = useEventStockExits()
   const { currentStockByProduct } = useCurrentStock({
     levels,
     latestAdjustmentByProduct,
@@ -118,13 +129,15 @@ export default function StockAuditReport({
       getStockAdjustments(),
       getInventoryCountsRange(fromIso),
       getSubareas(),
+      getProducts(),
       getInventoryLevels(),
     ])
-      .then(([adj, cnt, s, lv]) => {
+      .then(([adj, cnt, s, prd, lv]) => {
         if (cancelled) return
         setAdjustments(adj)
         setCounts(cnt)
         setSubareas(s)
+        setProducts(prd)
         setLevels(lv)
       })
       .catch(() => {
@@ -168,9 +181,25 @@ export default function StockAuditReport({
     return map
   }, [counts])
 
+  // Nome/unidade do produto para as saídas de evento (coleção guarda só o id).
+  const productInfoById = useMemo(() => {
+    const map = new Map<string, { name: string; unit: string; active?: boolean }>()
+    for (const p of products) {
+      map.set(p.id, { name: p.name, unit: p.unit, active: p.active })
+    }
+    return map
+  }, [products])
+
   const events = useMemo(
-    () => buildAuditEvents(adjustments as StockAdjustmentLike[], variations, countUsers),
-    [adjustments, variations, countUsers],
+    () =>
+      buildAuditEvents(
+        adjustments as StockAdjustmentLike[],
+        variations,
+        countUsers,
+        exits,
+        productInfoById,
+      ),
+    [adjustments, variations, countUsers, exits, productInfoById],
   )
 
   const filtered = useMemo(() => {
@@ -193,6 +222,7 @@ export default function StockAuditReport({
 
   const adjustmentCount = filtered.filter((ev) => ev.type === 'adjustment').length
   const variationCount = filtered.filter((ev) => ev.type === 'variation').length
+  const eventExitCount = filtered.filter((ev) => ev.type === 'event_exit').length
 
   if (loading) {
     return (
@@ -213,7 +243,7 @@ export default function StockAuditReport({
   return (
     <div className="space-y-6">
       {/* Totalizadores */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="bg-white shadow-sm border-zinc-200">
           <CardContent className="p-5 flex items-center gap-4">
             <div className="bg-emerald-100 p-3 rounded-full text-emerald-700">
@@ -244,6 +274,17 @@ export default function StockAuditReport({
             <div>
               <p className="text-sm font-medium text-zinc-500">Variações sinalizadas</p>
               <p className="text-2xl font-bold text-zinc-900">{variationCount}</p>
+            </div>
+          </CardContent>
+        </Card>
+        <Card className="bg-white shadow-sm border-zinc-200">
+          <CardContent className="p-5 flex items-center gap-4">
+            <div className="bg-violet-100 p-3 rounded-full text-violet-700">
+              <CalendarX2 className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-sm font-medium text-zinc-500">Saídas para evento</p>
+              <p className="text-2xl font-bold text-zinc-900">{eventExitCount}</p>
             </div>
           </CardContent>
         </Card>
@@ -285,15 +326,17 @@ export default function StockAuditReport({
                     </span>
                   </TableCell>
                   <TableCell>
-                    {ev.type === 'adjustment' ? (
-                      <Badge className="bg-red-100 text-red-800 hover:bg-red-200 border-none">
-                        Ajuste
-                      </Badge>
-                    ) : (
-                      <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-200 border-none">
-                        Variação
-                      </Badge>
-                    )}
+                    <Badge
+                      className={
+                        ev.type === 'adjustment'
+                          ? 'bg-red-100 text-red-800 hover:bg-red-200 border-none'
+                          : ev.type === 'event_exit'
+                            ? 'bg-violet-100 text-violet-800 hover:bg-violet-200 border-none'
+                            : 'bg-amber-100 text-amber-800 hover:bg-amber-200 border-none'
+                      }
+                    >
+                      {AUDIT_EVENT_TYPE_LABEL[ev.type]}
+                    </Badge>
                   </TableCell>
                   <TableCell className="font-medium text-zinc-900">
                     <InactiveProductMark active={ev.productActive}>
@@ -320,25 +363,38 @@ export default function StockAuditReport({
                     })()}
                   </TableCell>
                   <TableCell className="text-right">
-                    <span className="text-xs text-zinc-500">{ev.previousQuantity}</span>
-                    <span className="mx-1 text-zinc-300">→</span>
-                    <span className="font-bold text-emerald-700">{ev.newQuantity}</span>
-                    <div
-                      className={`text-xs ${
-                        ev.delta > 0
-                          ? 'text-emerald-600'
-                          : ev.delta < 0
-                            ? 'text-red-600'
-                            : 'text-zinc-400'
-                      }`}
-                    >
-                      ({ev.delta > 0 ? '+' : ''}
-                      {ev.delta})
-                    </div>
+                    {ev.type === 'event_exit' ? (
+                      <span className="font-bold text-violet-700">
+                        {ev.newQuantity} <span className="text-xs font-normal">{ev.unit}</span>
+                      </span>
+                    ) : (
+                      <>
+                        <span className="text-xs text-zinc-500">{ev.previousQuantity}</span>
+                        <span className="mx-1 text-zinc-300">→</span>
+                        <span className="font-bold text-emerald-700">{ev.newQuantity}</span>
+                        <div
+                          className={`text-xs ${
+                            ev.delta > 0
+                              ? 'text-emerald-600'
+                              : ev.delta < 0
+                                ? 'text-red-600'
+                                : 'text-zinc-400'
+                          }`}
+                        >
+                          ({ev.delta > 0 ? '+' : ''}
+                          {ev.delta})
+                        </div>
+                      </>
+                    )}
                   </TableCell>
                   <TableCell className="text-zinc-600 max-w-[240px]">
                     {ev.type === 'adjustment' ? (
                       ev.reason || '—'
+                    ) : ev.type === 'event_exit' ? (
+                      <span className="flex items-center gap-1.5 text-violet-700">
+                        <CalendarX2 className="w-3.5 h-3.5 shrink-0" />
+                        {ev.eventName || 'Evento'}
+                      </span>
                     ) : (
                       <span className="flex items-center gap-1.5 text-amber-700">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -356,6 +412,14 @@ export default function StockAuditReport({
                         <span className="text-zinc-400">
                           {ev.adjustedAt ? formatAuditDateTime(ev.adjustedAt) : '—'}
                         </span>
+                      </span>
+                    ) : ev.type === 'event_exit' ? (
+                      <span className="flex flex-col text-xs gap-0.5">
+                        <span className="flex items-center gap-1">
+                          <UserIcon className="w-3 h-3 text-zinc-400" />
+                          Retirou: {ev.countedBy || '—'}
+                        </span>
+                        <span className="text-zinc-400">{formatAuditDateTime(ev.countedAt)}</span>
                       </span>
                     ) : (
                       <span className="flex flex-col text-xs gap-0.5">
@@ -403,15 +467,17 @@ export default function StockAuditReport({
                   </p>
                 </div>
                 <div className="shrink-0">
-                  {ev.type === 'adjustment' ? (
-                    <Badge className="bg-red-100 text-red-800 hover:bg-red-200 border-none">
-                      Ajuste
-                    </Badge>
-                  ) : (
-                    <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-200 border-none">
-                      Variação
-                    </Badge>
-                  )}
+                  <Badge
+                    className={
+                      ev.type === 'adjustment'
+                        ? 'bg-red-100 text-red-800 hover:bg-red-200 border-none'
+                        : ev.type === 'event_exit'
+                          ? 'bg-violet-100 text-violet-800 hover:bg-violet-200 border-none'
+                          : 'bg-amber-100 text-amber-800 hover:bg-amber-200 border-none'
+                    }
+                  >
+                    {AUDIT_EVENT_TYPE_LABEL[ev.type]}
+                  </Badge>
                 </div>
               </div>
               <div className="text-sm">
@@ -420,35 +486,47 @@ export default function StockAuditReport({
                   {currentStockByProduct.get(ev.productId)?.total ?? 0} {ev.unit}
                 </span>
                 <span className="mx-2 text-zinc-300">|</span>
-                <span className="text-xs text-zinc-500">{ev.previousQuantity}</span>
-                <span className="mx-1 text-zinc-300">→</span>
-                <span className="font-bold text-emerald-700">{ev.newQuantity}</span>
-                <span
-                  className={`ml-2 text-xs ${
-                    ev.delta > 0
-                      ? 'text-emerald-600'
-                      : ev.delta < 0
-                        ? 'text-red-600'
-                        : 'text-zinc-400'
-                  }`}
-                >
-                  ({ev.delta > 0 ? '+' : ''}
-                  {ev.delta}) {ev.unit}
-                </span>
+                {ev.type === 'event_exit' ? (
+                  <span className="font-bold text-violet-700">
+                    {ev.newQuantity} {ev.unit}
+                  </span>
+                ) : (
+                  <>
+                    <span className="text-xs text-zinc-500">{ev.previousQuantity}</span>
+                    <span className="mx-1 text-zinc-300">→</span>
+                    <span className="font-bold text-emerald-700">{ev.newQuantity}</span>
+                    <span
+                      className={`ml-2 text-xs ${
+                        ev.delta > 0
+                          ? 'text-emerald-600'
+                          : ev.delta < 0
+                            ? 'text-red-600'
+                            : 'text-zinc-400'
+                      }`}
+                    >
+                      ({ev.delta > 0 ? '+' : ''}
+                      {ev.delta}) {ev.unit}
+                    </span>
+                  </>
+                )}
               </div>
               <p className="text-xs text-zinc-600 flex items-center gap-1">
                 <Scale className="w-3 h-3 text-zinc-400 shrink-0" />
                 {ev.type === 'adjustment'
                   ? ev.reason || '—'
-                  : ev.flagReason
-                    ? AUDIT_REASON_LABEL[ev.flagReason]
-                    : 'Variação atípica'}
+                  : ev.type === 'event_exit'
+                    ? ev.eventName || 'Evento'
+                    : ev.flagReason
+                      ? AUDIT_REASON_LABEL[ev.flagReason]
+                      : 'Variação atípica'}
               </p>
               <p className="text-xs text-zinc-500 flex items-center gap-1">
                 <UserIcon className="w-3 h-3 text-zinc-400 shrink-0" />
                 {ev.type === 'adjustment'
                   ? `Ajustou: ${ev.adjustedBy || '—'} em ${ev.adjustedAt ? formatAuditDateTime(ev.adjustedAt) : '—'}`
-                  : `Contou: ${ev.countedBy || '—'} em ${formatAuditDateTime(ev.countedAt)}`}
+                  : ev.type === 'event_exit'
+                    ? `Retirou: ${ev.countedBy || '—'} em ${formatAuditDateTime(ev.countedAt)}`
+                    : `Contou: ${ev.countedBy || '—'} em ${formatAuditDateTime(ev.countedAt)}`}
               </p>
             </div>
           ))}
