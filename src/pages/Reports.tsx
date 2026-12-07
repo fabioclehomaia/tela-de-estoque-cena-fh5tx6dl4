@@ -83,7 +83,9 @@ import { useAuth } from '@/hooks/use-auth'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useRecentAdjustments } from '@/hooks/use-recent-adjustments'
 import { useEventStockExits } from '@/hooks/use-event-stock-exits'
+import { useCurrentStock } from '@/hooks/use-current-stock'
 import { getAdjustmentDelta } from '@/lib/stock-time-machine'
+import type { CurrentStockInfo } from '@/lib/current-stock'
 import type { RecordModel } from 'pocketbase'
 import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
@@ -207,6 +209,16 @@ export default function Reports() {
   // Saídas para evento abatem o estoque atual do produto (fonte retroativa,
   // como os ajustes: inventory_levels guardam o valor contado).
   const { exitQuantityByProduct: eventExitQtyByProduct } = useEventStockExits()
+
+  // FONTE ÚNICA DE VERDADE do estoque atual por produto (níveis + delta do
+  // ajuste mais recente − saídas para evento). Estoque Atual, Lista de Compras,
+  // modal de distribuição por subárea, relatório por área, Auditoria e CMV
+  // passam por este mapa — nenhuma tela soma níveis isoladamente.
+  const { currentStockByProduct } = useCurrentStock({
+    levels,
+    latestAdjustmentByProduct,
+    eventExitQtyByProduct,
+  })
 
   // Realtime: produtos (nome, preço unitário, ativo) — merge incremental, sem
   // recarregar tudo. Uma compra retificada reflete no valor em estoque na hora.
@@ -538,6 +550,7 @@ export default function Reports() {
         total: 0,
         hasMatchingLevel: false,
         breakdown: [],
+        currentStockInfo: currentStockByProduct.get(p.id),
         latestCount: isSpecificAreaAndSubarea
           ? specificCount
           : latestCountByProduct.get(p.id) || null,
@@ -556,7 +569,6 @@ export default function Reports() {
 
       if (areaMatch && subareaMatch) {
         const item = map.get(pid)!
-        item.total += l.quantity
         item.hasMatchingLevel = true
         item.breakdown.push({
           subarea: subarea?.name || 'Desconhecida',
@@ -566,19 +578,17 @@ export default function Reports() {
       }
     })
 
-    // Ajuste de estoque: inventory_levels guardam o valor CONTADO; o ajuste
-    // mais recente do produto é a retificação sobre esse valor (delta =
-    // corrigido − original, pode ser negativo). Ex.: ovos 60 + (2 − 60) = 2.
+    // FONTE ÚNICA DE VERDADE: o total por linha vem do mapa consolidado
+    // currentStockByProduct (níveis + delta do ajuste mais recente − saídas
+    // para evento). O breakdown por subárea continua com os níveis brutos;
+    // o modal de distribuição exibe a parte do ajuste/saída separada, para
+    // que a soma bata com o total desta linha.
     map.forEach((item) => {
-      const adj = latestAdjustmentByProduct.get(item.id)
-      if (adj) item.total += getAdjustmentDelta(adj)
-    })
-
-    // Saídas para evento: subtraem a quantidade retirada do estoque atual do
-    // produto (ex.: saída de 58 ovos deixa o estoque em 2).
-    map.forEach((item) => {
-      const exited = eventExitQtyByProduct.get(item.id)
-      if (exited) item.total -= exited
+      const info = currentStockByProduct.get(item.id)
+      item.total = info ? info.total : 0
+      item.adjustmentDelta = info ? info.adjustmentDelta : 0
+      item.eventExitsTotal = info ? info.eventExitsTotal : 0
+      item.breakdownTotal = item.breakdown.reduce((sum, b) => sum + b.quantity, 0)
     })
 
     let arr = Array.from(map.values())
@@ -659,9 +669,12 @@ export default function Reports() {
       map.set(p.id, { product: p, total: 0 })
     })
 
-    levels.forEach((l) => {
-      const pid = l.product_id
-      if (map.has(pid)) map.get(pid)!.total += l.quantity
+    // FONTE ÚNICA DE VERDADE: necessidade de compra usa o estoque atual
+    // consolidado (níveis + delta do ajuste mais recente − saídas para
+    // evento) — nunca a soma bruta dos níveis.
+    map.forEach((item, pid) => {
+      const info = currentStockByProduct.get(pid)
+      if (info) item.total = info.total
     })
 
     let list = Array.from(map.values())
@@ -686,7 +699,15 @@ export default function Reports() {
       )
     }
     return list.sort((a, b) => b.need - a.need)
-  }, [products, levels, productLocations, selectedCategoryIds, areaId, subareaId, searchQuery])
+  }, [
+    products,
+    currentStockByProduct,
+    productLocations,
+    selectedCategoryIds,
+    areaId,
+    subareaId,
+    searchQuery,
+  ])
 
   // --- TRENDS TAB DATA ---
   const consumptionData = useMemo(() => {
@@ -2715,39 +2736,116 @@ export default function Reports() {
             <DialogDescription>Distribuição de estoque por subárea</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
-            {selectedProduct?.breakdown?.length === 0 ? (
+            {selectedProduct?.breakdown?.length === 0 && !selectedProduct?.currentStockInfo ? (
               <p className="text-sm text-zinc-500 text-center py-4">
                 Este produto não possui estoque visível com os filtros atuais.
               </p>
             ) : (
-              <div className="rounded-md border border-zinc-200 overflow-hidden">
-                <Table>
-                  <TableHeader className="bg-zinc-50">
-                    <TableRow>
-                      <TableHead>Local</TableHead>
-                      <TableHead className="text-right">Quantidade</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {selectedProduct?.breakdown.map((b: any, i: number) => (
-                      <TableRow key={i}>
-                        <TableCell>
-                          <div className="flex flex-col">
-                            <span className="font-medium text-zinc-900">{b.area}</span>
-                            <span className="text-xs text-zinc-500">{b.subarea}</span>
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right font-medium">
-                          {b.quantity}{' '}
-                          <span className="text-xs text-zinc-500 font-normal">
+              <>
+                <div className="rounded-md border border-zinc-200 overflow-hidden">
+                  <Table>
+                    <TableHeader className="bg-zinc-50">
+                      <TableRow>
+                        <TableHead>Local</TableHead>
+                        <TableHead className="text-right">Quantidade</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {selectedProduct?.breakdown.map((b: any, i: number) => (
+                        <TableRow key={i}>
+                          <TableCell>
+                            <div className="flex flex-col">
+                              <span className="font-medium text-zinc-900">{b.area}</span>
+                              <span className="text-xs text-zinc-500">{b.subarea}</span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right font-medium">
+                            {b.quantity}{' '}
+                            <span className="text-xs text-zinc-500 font-normal">
+                              {selectedProduct?.unit}
+                            </span>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+
+                      {/* O ajuste é por PRODUTO (retificação da contagem), não de
+                          uma subárea: aparece como linha própria para que a soma
+                          bata com o total do Estoque Atual. */}
+                      {!!selectedProduct?.adjustmentDelta && (
+                        <TableRow className="bg-amber-50/60">
+                          <TableCell>
+                            <div className="flex flex-col">
+                              <span className="font-medium text-amber-800 inline-flex items-center gap-1.5">
+                                <SlidersHorizontal className="w-3.5 h-3.5" />
+                                Ajuste de contagem
+                              </span>
+                              <span className="text-xs text-amber-700">
+                                {selectedProduct.currentStockInfo?.latestAdjustment
+                                  ? `Retificação de ${format(
+                                      safeDate(
+                                        selectedProduct.currentStockInfo.latestAdjustment.created,
+                                      ),
+                                      'dd/MM/yyyy HH:mm',
+                                    )}`
+                                  : 'Retificação do total contado'}
+                                {' · '}
+                                {selectedProduct.currentStockInfo?.latestAdjustment
+                                  ?.original_quantity != null
+                                  ? `${selectedProduct.currentStockInfo.latestAdjustment.original_quantity} → ${selectedProduct.currentStockInfo.latestAdjustment.new_quantity}`
+                                  : ''}
+                              </span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right font-medium text-amber-800">
+                            {selectedProduct.adjustmentDelta > 0 ? '+' : ''}
+                            {selectedProduct.adjustmentDelta}{' '}
+                            <span className="text-xs font-normal">{selectedProduct?.unit}</span>
+                          </TableCell>
+                        </TableRow>
+                      )}
+
+                      {/* Saída para evento também é retroativa (não pertence a
+                          uma subárea): linha própria, sempre negativa. */}
+                      {!!selectedProduct?.eventExitsTotal && (
+                        <TableRow className="bg-rose-50/60">
+                          <TableCell>
+                            <div className="flex flex-col">
+                              <span className="font-medium text-rose-800 inline-flex items-center gap-1.5">
+                                <Package className="w-3.5 h-3.5" />
+                                Saída para evento
+                              </span>
+                              <span className="text-xs text-rose-700">
+                                Retirada retroativa do total contado
+                              </span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right font-medium text-rose-800">
+                            −{selectedProduct.eventExitsTotal}{' '}
+                            <span className="text-xs font-normal">{selectedProduct?.unit}</span>
+                          </TableCell>
+                        </TableRow>
+                      )}
+
+                      {/* TOTAL: igual ao Estoque Atual da linha do produto */}
+                      <TableRow className="bg-zinc-100/80 font-semibold">
+                        <TableCell>Total (Estoque Atual)</TableCell>
+                        <TableCell className="text-right font-bold text-emerald-700">
+                          {selectedProduct?.total}{' '}
+                          <span className="text-xs font-normal text-zinc-500">
                             {selectedProduct?.unit}
                           </span>
                         </TableCell>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                    </TableBody>
+                  </Table>
+                </div>
+                {selectedProduct?.breakdownTotal !== selectedProduct?.total && (
+                  <p className="text-xs text-zinc-500">
+                    Níveis gravados somam {selectedProduct?.breakdownTotal}; o restante vem do
+                    ajuste de contagem e das saídas para evento, listados acima.
+                  </p>
+                )}
+              </>
             )}
           </div>
         </DialogContent>
