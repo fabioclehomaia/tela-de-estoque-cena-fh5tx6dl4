@@ -218,6 +218,10 @@ export default function Reports() {
     levels,
     latestAdjustmentByProduct,
     eventExitQtyByProduct,
+    // A contagem mais recente do produto decide se o ajuste ainda vale: com
+    // contagem posterior à contagem retificada, o ajuste vira histórico e o
+    // estoque atual = só a nova contagem (caso PUDIM: 06/12 zera o +18).
+    counts,
   })
 
   // Realtime: produtos (nome, preço unitário, ativo) — merge incremental, sem

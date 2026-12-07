@@ -98,9 +98,15 @@ export function getStockAtDate(
     if (c.product_id !== productId) continue
     const countDate = parseDbDate(c.created)
     if (countDate <= date) continue
+    // O ajuste é a diferença real apurada na contagem: (corrigido − contado).
+    // Só vale para a contagem que ele retifica (campo `count`) — nunca para
+    // contagens posteriores, cuja diferença real é counted − previous.
+    // Assim o CMV da semana da contagem ajustada fica corrigido, e o período
+    // seguinte (a partir da próxima contagem) volta a usar as contagens
+    // normalmente — o delta não vaza para frente.
     const adjustment = getLatestAdjustmentForCount(adjustments, productId, c.id)
     if (adjustment) {
-      retrospective -= getAdjustmentDelta(adjustment)
+      retrospective -= adjustment.corrected_quantity - adjustment.original_quantity
     } else {
       retrospective -= (c.counted_quantity || 0) - (c.previous_quantity || 0)
     }

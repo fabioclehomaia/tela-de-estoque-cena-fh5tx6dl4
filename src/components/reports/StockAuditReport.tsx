@@ -113,6 +113,9 @@ export default function StockAuditReport({
     levels,
     latestAdjustmentByProduct,
     eventExitQtyByProduct,
+    // Mesma regra do Estoque Atual: com contagem posterior à contagem
+    // retificada, o ajuste vira histórico e o estoque atual é só a nova contagem.
+    counts,
   })
 
   // Carga sob demanda (só acontece ao entrar na aba): últimos 60 dias de
