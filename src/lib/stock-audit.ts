@@ -154,6 +154,8 @@ export interface AuditEvent {
   countedBy: string
   /** Quando a contagem foi feita (ajuste e variação). */
   countedAt: string
+  /** Id do produto do evento (para consultar o estoque atual consolidado). */
+  productId: string
   /** Quem ajustou / quando — só em ajustes. */
   adjustedBy?: string
   adjustedAt?: string
@@ -191,6 +193,7 @@ export const buildAuditEvents = (
       date: safeDate(adj.adjustment_date || adj.created),
       productName: product?.name || 'Produto removido',
       productActive: product ? product.active !== false : true,
+      productId: product?.id || adj.product || '',
       unit: product?.unit || '',
       categoryName: '',
       areaName: '',
@@ -220,6 +223,7 @@ export const buildAuditEvents = (
       date: safeDate(v.count.created),
       productName: product?.name || 'Produto removido',
       productActive: product ? product.active !== false : true,
+      productId: v.count.product_id || product?.id || '',
       unit: product?.unit || '',
       categoryName: '',
       areaName: subarea?.expand?.area_id?.name || '',
@@ -242,6 +246,7 @@ export const buildAuditEvents = (
 /** Forma do ajuste que a auditoria precisa — igual ao serviço de ajustes. */
 export interface StockAdjustmentLike {
   id: string
+  product?: string
   adjustment_date: string
   original_quantity: number
   corrected_quantity: number

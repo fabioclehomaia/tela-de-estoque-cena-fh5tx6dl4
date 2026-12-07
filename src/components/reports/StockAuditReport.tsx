@@ -23,6 +23,12 @@ import {
 import { getStockAdjustments, StockAdjustment } from '@/services/stock_adjustments'
 import { InventoryCount, getInventoryCountsRange } from '@/services/inventory_counts'
 import { getSubareas, Subarea } from '@/services/inventory'
+import { getInventoryLevels, InventoryLevel } from '@/services/inventory_levels'
+import { useRecentAdjustments } from '@/hooks/use-recent-adjustments'
+import { useEventStockExits } from '@/hooks/use-event-stock-exits'
+import { useCurrentStock } from '@/hooks/use-current-stock'
+import { useRealtime } from '@/hooks/use-realtime'
+import { useCallback } from 'react'
 import { InactiveProductMark } from '@/components/shared/InactiveProductMark'
 import {
   AUDIT_REASON_LABEL,
@@ -70,8 +76,33 @@ export default function StockAuditReport({
   const [adjustments, setAdjustments] = useState<StockAdjustment[]>([])
   const [counts, setCounts] = useState<InventoryCount[]>([])
   const [subareas, setSubareas] = useState<Subarea[]>([])
+  const [levels, setLevels] = useState<InventoryLevel[]>([])
   const requestedPeriodRef = useRef(false)
   const cancelledRef = useRef(false)
+
+  // FONTE ÚNICA DE VERDADE (src/lib/current-stock.ts): níveis + delta do
+  // ajuste mais recente − saídas para evento. A coluna "Estoque Atual" da
+  // auditoria mostra o MESMO total consolidado da aba Estoque Atual.
+  // Níveis ao vivo: uma compra retificada reflete na coluna Estoque Atual na hora.
+  const onLevelsEvent = useCallback((e: any) => {
+    if (e.action === 'delete') {
+      setLevels((prev) => prev.filter((l) => l.id !== e.record.id))
+    } else {
+      setLevels((prev) => {
+        const map = new Map(prev.map((l) => [l.id, l]))
+        map.set(e.record.id, { ...(map.get(e.record.id) || {}), ...e.record } as InventoryLevel)
+        return Array.from(map.values())
+      })
+    }
+  }, [])
+  useRealtime<InventoryLevel>('inventory_levels', onLevelsEvent)
+  const { latestAdjustmentByProduct } = useRecentAdjustments()
+  const { exitQuantityByProduct: eventExitQtyByProduct } = useEventStockExits()
+  const { currentStockByProduct } = useCurrentStock({
+    levels,
+    latestAdjustmentByProduct,
+    eventExitQtyByProduct,
+  })
 
   // Carga sob demanda (só acontece ao entrar na aba): últimos 60 dias de
   // contagens — janela suficiente para comparar contagens consecutivas — e
@@ -83,12 +114,18 @@ export default function StockAuditReport({
     const from = new Date()
     from.setDate(from.getDate() - 60)
     const fromIso = from.toISOString().slice(0, 10)
-    Promise.all([getStockAdjustments(), getInventoryCountsRange(fromIso), getSubareas()])
-      .then(([adj, cnt, s]) => {
+    Promise.all([
+      getStockAdjustments(),
+      getInventoryCountsRange(fromIso),
+      getSubareas(),
+      getInventoryLevels(),
+    ])
+      .then(([adj, cnt, s, lv]) => {
         if (cancelled) return
         setAdjustments(adj)
         setCounts(cnt)
         setSubareas(s)
+        setLevels(lv)
       })
       .catch(() => {
         if (!cancelled) setError('Erro ao carregar os dados de auditoria.')
@@ -232,6 +269,7 @@ export default function StockAuditReport({
                 <TableHead>Data</TableHead>
                 <TableHead>Evento</TableHead>
                 <TableHead>Produto</TableHead>
+                <TableHead className="text-right">Estoque Atual</TableHead>
                 <TableHead className="text-right">Quantidade</TableHead>
                 <TableHead>Motivo / Suspeita</TableHead>
                 <TableHead>Rastro</TableHead>
@@ -267,6 +305,19 @@ export default function StockAuditReport({
                         {ev.areaName || '—'} • {ev.subareaName}
                       </div>
                     )}
+                  </TableCell>
+                  <TableCell className="text-right whitespace-nowrap">
+                    {(() => {
+                      const info = currentStockByProduct.get(ev.productId)
+                      return (
+                        <>
+                          <span className="font-semibold text-emerald-700">
+                            {info ? info.total : 0}
+                          </span>{' '}
+                          <span className="text-xs text-zinc-400 font-normal">{ev.unit}</span>
+                        </>
+                      )
+                    })()}
                   </TableCell>
                   <TableCell className="text-right">
                     <span className="text-xs text-zinc-500">{ev.previousQuantity}</span>
@@ -320,7 +371,7 @@ export default function StockAuditReport({
               ))}
               {filtered.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-24 text-center text-zinc-500">
+                  <TableCell colSpan={7} className="h-24 text-center text-zinc-500">
                     Nenhum evento encontrado com os filtros atuais.
                   </TableCell>
                 </TableRow>
@@ -364,6 +415,11 @@ export default function StockAuditReport({
                 </div>
               </div>
               <div className="text-sm">
+                <span className="text-xs text-zinc-500">Estoque Atual:</span>
+                <span className="ml-1.5 font-semibold text-emerald-700">
+                  {currentStockByProduct.get(ev.productId)?.total ?? 0} {ev.unit}
+                </span>
+                <span className="mx-2 text-zinc-300">|</span>
                 <span className="text-xs text-zinc-500">{ev.previousQuantity}</span>
                 <span className="mx-1 text-zinc-300">→</span>
                 <span className="font-bold text-emerald-700">{ev.newQuantity}</span>
