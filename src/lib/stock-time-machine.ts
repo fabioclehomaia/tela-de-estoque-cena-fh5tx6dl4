@@ -31,6 +31,65 @@ export const getLatestAdjustmentForCount = (
 }
 
 /**
+ * Ajuste mais recente por contagem retificada, indexado por countId. Usado para
+ * saber o valor CORRIGIDO de qualquer contagem (mesmo quando o ajuste dela já
+ * foi superado por uma contagem posterior da mesma subárea — nesse caso a
+ * correção ainda vale ENTRE a contagem retificada e a que a superou).
+ */
+const buildAdjByCountId = (
+  adjustments: StockAdjustment[],
+  productId: string,
+): Map<string, StockAdjustment> => {
+  const map = new Map<string, StockAdjustment>()
+  for (const a of adjustments) {
+    if (a.product !== productId) continue
+    const existing = map.get(a.count)
+    if (!existing || parseDbDate(a.created) > parseDbDate(existing.created)) map.set(a.count, a)
+  }
+  return map
+}
+
+/** Valor de estoque que uma contagem representa: o corrigido (ajuste) ou o contado. */
+const valueOfCount = (
+  count: InventoryCount,
+  adjByCountId: Map<string, StockAdjustment>,
+): number => {
+  const adj = adjByCountId.get(count.id)
+  if (adj) return adj.corrected_quantity || 0
+  return count.counted_quantity || 0
+}
+
+/**
+ * Delta total dos ajustes VIGENTES do produto: um ajuste vigora enquanto a
+ * contagem que ele retifica (campo `count`) continuar sendo a MAIS RECENTE
+ * contagem DA SUA SUBÁREA. Vigência por subárea é obrigatória: contagens de
+ * outras subáreas no mesmo dia (caso MANTEIGA: contagem 00:39 ajustada 0→50 na
+ * subárea A; contagens 19:19 e 19:43 nas subáreas B e C) NÃO superam o ajuste —
+ * só uma nova contagem da MESMA subárea reancora a verdade.
+ */
+export const getActiveAdjustmentDelta = (
+  productId: string,
+  adjustments: StockAdjustment[],
+  counts: InventoryCount[],
+): number => {
+  // Contagem mais recente do produto por subárea.
+  const latestBySubarea = new Map<string, InventoryCount>()
+  for (const c of counts) {
+    if (c.product_id !== productId || !c.subarea_id) continue
+    const prev = latestBySubarea.get(c.subarea_id)
+    if (!prev || parseDbDate(c.created) > parseDbDate(prev.created)) {
+      latestBySubarea.set(c.subarea_id, c)
+    }
+  }
+  let total = 0
+  for (const latest of latestBySubarea.values()) {
+    const adj = getLatestAdjustmentForCount(adjustments, productId, latest.id)
+    if (adj) total += getAdjustmentDelta(adj)
+  }
+  return total
+}
+
+/**
  * Quantidade retirada para evento do produto ENTRE a data-alvo e hoje
  * (event_date > date). A saída para evento NÃO altera o nível gravado
  * (inventory_levels): ela é uma fonte retroativa própria, como os ajustes.
@@ -52,21 +111,23 @@ export const getEventExitsAfter = (
 }
 
 /**
- * Estoque físico do produto na data informada: nível atual (inventory_levels)
- * reconstruído com TODAS as correções retroativas posteriores à data.
+ * Estoque físico do produto na data informada, reconstruído por subárea.
  *
- * Fontes das correções (em ordem decrescente de prioridade):
- *  1. stock_adjustments — delta do ajuste pela DATA DA CONTAGEM retificada
- *     (adjustment_date), mesmo que o ajuste tenha sido gravado depois;
- *  2. event_stock_exits — saída para evento com event_date posterior à data:
- *     devolve ao estoque histórico o que foi retirado depois;
- *  3. diferença da própria contagem (counted − previous), como hoje.
+ * Modelo (o mesmo da fonte única em current-stock.ts):
+ *   estoque(date) = níveis gravados
+ *                   + delta dos ajustes VIGENTES (contagem retificada ainda é a
+ *                     mais recente da subárea dela) — a partir da DATA DA
+ *                     CONTAGEM retificada, nunca antes
+ *                   − saídas para evento até a data
+ *                   − variação real de cada contagem posterior à data.
  *
- * Assim, um ajuste cuja contagem é DENTRO do período apurado altera o estoque
- * inicial e/ou final daquele período automaticamente — o CMV retroativo. E a
- * saída para evento cai do estoque ATUAL (nível gravado não muda; os relatórios
- * subtraem as saídas), mas não distorce o CMV: o consumo apurado no período
- * desconta o que foi retirado para evento.
+ * A variação real de uma contagem X é medida contra o snapshot anterior DA
+ * MESMA subárea (corrigido, se a contagem anterior tiver ajuste; na falta de
+ * contagem carregada, o previous_quantity gravado na própria X). Isso corrige o
+ * caso MANTEIGA no CMV: o estoque FINAL volta a incluir o +50 do ajuste
+ * (74 = 24 de níveis + 50) e o estoque INICIAL fica em 29 — o delta do ajuste
+ * cai no CMV do período da contagem retificada, sem vazar para os períodos
+ * anteriores nem se repetir no seguinte.
  */
 export function getStockAtDate(
   productId: string,
@@ -76,9 +137,7 @@ export function getStockAtDate(
   adjustments: StockAdjustment[] = [],
   eventExits: EventStockExit[] = [],
 ): number {
-  // Nível gravado já aparece líquido das saídas para evento nos relatórios
-  // (Estoque Atual), então aqui não descontamos de novo o total: descontamos
-  // apenas as saídas com event_date <= date, e as posteriores voltam.
+  const adjByCountId = buildAdjByCountId(adjustments, productId)
 
   // 1. Saídas para evento anteriores ou no próprio dia da data-alvo: fazem
   //    parte do estoque daquela data (já saíram).
@@ -86,33 +145,37 @@ export function getStockAtDate(
     .filter((e) => e.product === productId && parseDbDate(e.event_date) <= date)
     .reduce((sum, e) => sum + (e.quantity || 0), 0)
 
-  const currentStock =
-    levels
-      .filter((l) => l.product_id === productId)
-      .reduce((sum, l) => sum + (l.quantity || 0), 0) - exitsUpToDate
+  // 2. Base: níveis gravados + ajustes vigentes (o nível guarda o valor CONTADO;
+  //    o ajuste vigente é a retificação sobre ele).
+  const levelsTotal = levels
+    .filter((l) => l.product_id === productId)
+    .reduce((sum, l) => sum + (l.quantity || 0), 0)
+  const activeDelta = getActiveAdjustmentDelta(productId, adjustments, counts)
+  let stock = levelsTotal + activeDelta - exitsUpToDate
 
-  // Correções de contagens posteriores à data, já consolidando o ajuste
-  // (quando existir) no lugar da diferença bruta counted − previous.
-  let retrospective = 0
+  // 3. Contagens posteriores à data-alvo: desfaz a variação que cada uma causou,
+  //    por subárea, medindo contra o snapshot anterior DA MESMA subárea.
+  const bySubarea = new Map<string, InventoryCount[]>()
   for (const c of counts) {
     if (c.product_id !== productId) continue
-    const countDate = parseDbDate(c.created)
-    if (countDate <= date) continue
-    // O ajuste é a diferença real apurada na contagem: (corrigido − contado).
-    // Só vale para a contagem que ele retifica (campo `count`) — nunca para
-    // contagens posteriores, cuja diferença real é counted − previous.
-    // Assim o CMV da semana da contagem ajustada fica corrigido, e o período
-    // seguinte (a partir da próxima contagem) volta a usar as contagens
-    // normalmente — o delta não vaza para frente.
-    const adjustment = getLatestAdjustmentForCount(adjustments, productId, c.id)
-    if (adjustment) {
-      retrospective -= adjustment.corrected_quantity - adjustment.original_quantity
-    } else {
-      retrospective -= (c.counted_quantity || 0) - (c.previous_quantity || 0)
+    const key = c.subarea_id || `__count__${c.id}`
+    const list = bySubarea.get(key)
+    if (list) list.push(c)
+    else bySubarea.set(key, [c])
+  }
+  for (const list of bySubarea.values()) {
+    list.sort((a, b) => parseDbDate(a.created).getTime() - parseDbDate(b.created).getTime())
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i]
+      if (parseDbDate(c.created) <= date) continue
+      const prev = i > 0 ? list[i - 1] : undefined
+      const valueAfter = valueOfCount(c, adjByCountId)
+      const valueBefore = prev ? valueOfCount(prev, adjByCountId) : c.previous_quantity || 0
+      stock -= valueAfter - valueBefore
     }
   }
 
-  return currentStock + retrospective
+  return stock
 }
 
 /**

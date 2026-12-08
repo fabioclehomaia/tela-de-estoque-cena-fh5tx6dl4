@@ -1,22 +1,22 @@
 import { InventoryLevel } from '@/services/inventory_levels'
 import { EventStockExit } from '@/services/event_stock_exits'
-import { getAdjustmentDelta } from '@/lib/stock-time-machine'
 import type { StockAdjustment } from '@/services/stock_adjustments'
+import { getAdjustmentDelta } from '@/lib/stock-time-machine'
 
 /**
  * FONTE ÚNICA DE VERDADE do estoque atual por produto.
  *
- * Regra (a mesma já usada pela aba Estoque Atual de Reports):
+ * Regra (idêntica à reconstrução histórica em stock-time-machine.ts):
  *   estoque atual = soma dos inventory_levels gravados
- *                   + delta do ajuste mais recente do produto (stock_adjustments),
- *                     válido SOMENTE enquanto a contagem que ele retifica (campo
- *                     `count`) for a MAIS RECENTE contagem do produto — com
- *                     contagem posterior, o ajuste vira histórico e o estoque
- *                     atual é só a nova contagem
+ *                   + delta dos ajustes VIGENTES de cada subárea (stock_adjustments),
+ *                     válido enquanto a contagem que ele retifica (campo `count`)
+ *                     continuar sendo a MAIS RECENTE contagem DA SUA SUBÁREA —
+ *                     contagens posteriores de OUTRAS subáreas NÃO superam o
+ *                     ajuste (caso MANTEIGA)
  *                   − saídas para evento (event_stock_exits).
  *
  * inventory_levels guardam o valor CONTADO por subárea; o ajuste é a retificação
- * sobre esse total (não é uma contagem nova de uma subárea). Saídas para evento
+ * sobre esse valor (não é uma contagem nova de uma subárea). Saídas para evento
  * são fonte retroativa própria: não alteram o nível gravado, só o estoque atual.
  *
  * Todas as telas (Estoque Atual, Lista de Compras, modal de distribuição por
@@ -25,15 +25,15 @@ import type { StockAdjustment } from '@/services/stock_adjustments'
  */
 
 export interface CurrentStockInfo {
-  /** Estoque atual do produto (níveis + ajuste vigente − saídas para evento). */
+  /** Estoque atual do produto (níveis + ajustes vigentes − saídas para evento). */
   total: number
   /** Soma bruta dos níveis gravados por subárea. */
   levelsTotal: number
-  /** Delta do ajuste vigente do produto (0 quando vencido ou sem ajuste). */
+  /** Delta dos ajustes vigentes (soma por subárea; 0 quando vencido ou sem ajuste). */
   adjustmentDelta: number
   /** Ajuste mais recente do produto, mesmo quando vencido (para exibir origem). */
   latestAdjustment?: StockAdjustment
-  /** true quando o ajuste mais recente ainda retifica a contagem mais recente. */
+  /** true quando pelo menos um ajuste vigora (retifica a contagem mais recente da subárea dela). */
   adjustmentActive: boolean
   /** Total já retirado para eventos. */
   eventExitsTotal: number
@@ -41,31 +41,31 @@ export interface CurrentStockInfo {
 
 const parseDb = (s: string): number => new Date(String(s).replace(' ', 'T')).getTime()
 
-/** Contagem mais recente conhecida de um produto (id + data de gravação). */
+/** Referência leve de contagem (id + data) — suficiente para validar vigência. */
 export interface LatestCountRef {
   id: string
   created: string
+  subarea_id: string
 }
 
 /**
- * O ajuste só vale enquanto a contagem que ele retifica (campo `count`) for a
- * MAIS RECENTE contagem do produto. Caso PUDIM: ajustes sobre a contagem de
- * 29/11 + contagem de 06/12 ⇒ ajuste vencido, estoque atual = só a nova contagem
- * (não ~18). Caso CAMARÃO EMPANADO: ajuste sobre a própria contagem mais recente
- * ⇒ segue valendo (não regride).
- *
- * Sem nenhuma contagem conhecida para o produto, mantém-se o comportamento
- * anterior (ajuste vale) para não depender da janela carregada pelo chamador.
+ * O ajuste vale enquanto a contagem que ele retifica (campo `count`) for a MAIS
+ * RECENTE contagem DA SUA SUBÁREA. Vigência por subárea é obrigatória — caso
+ * MANTEIGA: contagem 06/12 00:39 (subárea A) ajustada 0→50; contagens de 19:19 e
+ * 19:43 nas subáreas B e C NÃO superam o ajuste. Caso PUDIM: ajuste sobre a
+ * contagem de 29/11 e depois contagem nova DA MESMA subárea ⇒ ajuste vencido,
+ * estoque atual = só a nova contagem. Sem nenhuma contagem conhecida para o
+ * produto na subárea, mantém-se o ajuste ativo (não depende da janela carregada).
  */
 export const isAdjustmentActive = (
   adjustment: StockAdjustment | undefined,
-  latestCount: LatestCountRef | undefined,
+  latestCountOfAdjustedSubarea: LatestCountRef | undefined,
 ): boolean => {
   if (!adjustment) return false
   const adjustedCountId = adjustment.count || adjustment.expand?.count?.id || ''
   if (!adjustedCountId) return false
-  if (!latestCount?.id) return true
-  return adjustedCountId === latestCount.id
+  if (!latestCountOfAdjustedSubarea) return true
+  return adjustedCountId === latestCountOfAdjustedSubarea.id
 }
 
 /** Mapa productId -> soma bruta dos níveis gravados. */
@@ -87,34 +87,88 @@ export const buildEventExitsTotalByProduct = (exits: EventStockExit[]) => {
 }
 
 /**
- * Mapa productId -> contagem mais recente do produto. `counts` são as contagens
+ * Mapa productId -> ajuste mais recente do produto (por data de gravação),
+ * junto com a contagem retificada por ele (a âncora da vigência).
+ */
+export interface LatestAdjustmentEntry {
+  adjustment: StockAdjustment
+  /** Id da contagem retificada (campo count do ajuste). */
+  countId: string
+}
+
+/**
+ * Mapa productId -> contagem mais recente por SUBÁREA. `counts` são as contagens
  * que o chamador tem em memória (Auditoria: últimos 60 dias; Reports: janela
  * global; useCurrentStock: todas as contagens carregadas pelo app).
  */
-export const buildLatestCountByProduct = (
-  counts: { id: string; product_id: string; created: string }[],
-): Map<string, LatestCountRef> => {
-  const map = new Map<string, LatestCountRef>()
+export const buildLatestCountBySubarea = (
+  counts: { id: string; product_id: string; subarea_id: string; created: string }[],
+): Map<string, Map<string, LatestCountRef>> => {
+  const byProduct = new Map<string, Map<string, LatestCountRef>>()
   for (const c of counts) {
-    const prev = map.get(c.product_id)
-    if (!prev || parseDb(c.created) > parseDb(prev.created)) {
-      map.set(c.product_id, { id: c.id, created: c.created })
+    if (!c.product_id || !c.subarea_id) continue
+    let bySubarea = byProduct.get(c.product_id)
+    if (!bySubarea) {
+      bySubarea = new Map()
+      byProduct.set(c.product_id, bySubarea)
     }
+    const prev = bySubarea.get(c.subarea_id)
+    if (!prev || parseDb(c.created) > parseDb(prev.created)) {
+      bySubarea.set(c.subarea_id, { id: c.id, created: c.created, subarea_id: c.subarea_id })
+    }
+  }
+  return byProduct
+}
+
+/**
+ * Mapa productId -> delta dos ajustes VIGENTES. Um ajuste vigora enquanto a
+ * contagem que ele retifica continuar sendo a mais recente DA SUA SUBÁREA.
+ * Recebe as contagens (não um mapa pronto) porque a vigência depende da
+ * subárea de CADA contagem retificada — o mapa por produto+subárea é derivado
+ * aqui, na fonte única.
+ */
+export const buildActiveAdjustmentDeltaByProduct = (
+  latestAdjustmentByProduct: Map<string, StockAdjustment>,
+  counts: { id: string; product_id: string; subarea_id: string; created: string }[],
+): Map<string, { delta: number; active: boolean }> => {
+  const latestByProductSubarea = buildLatestCountBySubarea(counts)
+  const map = new Map<string, { delta: number; active: boolean }>()
+  for (const [pid, adjustment] of latestAdjustmentByProduct) {
+    const countId = adjustment.count || adjustment.expand?.count?.id || ''
+    // Subárea da contagem retificada: vem do expand do ajuste ou da contagem carregada.
+    const subareaId =
+      adjustment.expand?.count?.subarea_id || counts.find((c) => c.id === countId)?.subarea_id || ''
+    let delta = 0
+    let active = false
+    if (countId && !subareaId) {
+      // Sem como saber a subárea (contagem não carregada): mantém o ajuste ativo
+      // para não depender da janela em memória.
+      delta = getAdjustmentDelta(adjustment)
+      active = true
+    } else {
+      const latest = subareaId ? latestByProductSubarea.get(pid)?.get(subareaId) : undefined
+      if (isAdjustmentActive(adjustment, latest)) {
+        delta = getAdjustmentDelta(adjustment)
+        active = true
+      }
+    }
+    map.set(pid, { delta, active })
   }
   return map
 }
 
 /**
  * Mapa productId -> estoque atual consolidado. Recebe os mapas prontos
- * (levelsTotalByProduct, eventExitsTotalByProduct, latestCountByProduct) para
- * não refazer trabalho quando o chamador já os tem.
+ * (levelsTotalByProduct, eventExitsTotalByProduct) e as contagens carregadas
+ * para validar a vigência por subárea na própria fonte.
  */
 export const buildCurrentStockByProduct = (
   levelsTotalByProduct: Map<string, number>,
   latestAdjustmentByProduct: Map<string, StockAdjustment>,
   eventExitsTotalByProduct: Map<string, number>,
-  latestCountByProduct: Map<string, LatestCountRef> = new Map(),
+  counts: { id: string; product_id: string; subarea_id: string; created: string }[] = [],
 ): Map<string, CurrentStockInfo> => {
+  const adjustmentState = buildActiveAdjustmentDeltaByProduct(latestAdjustmentByProduct, counts)
   const map = new Map<string, CurrentStockInfo>()
   const productIds = new Set<string>([
     ...levelsTotalByProduct.keys(),
@@ -124,11 +178,10 @@ export const buildCurrentStockByProduct = (
   for (const pid of productIds) {
     const levelsTotal = levelsTotalByProduct.get(pid) || 0
     const latestAdjustment = latestAdjustmentByProduct.get(pid)
-    const adjustmentActive = isAdjustmentActive(
-      latestAdjustment,
-      latestCountByProduct.get(pid),
-    )
-    const adjustmentDelta = adjustmentActive ? getAdjustmentDelta(latestAdjustment!) : 0
+    const { delta: adjustmentDelta, active: adjustmentActive } = adjustmentState.get(pid) || {
+      delta: 0,
+      active: false,
+    }
     const eventExitsTotal = eventExitsTotalByProduct.get(pid) || 0
     map.set(pid, {
       total: levelsTotal + adjustmentDelta - eventExitsTotal,
