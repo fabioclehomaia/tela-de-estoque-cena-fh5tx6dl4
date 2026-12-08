@@ -15,6 +15,8 @@ export interface CMVBreakdown {
   compras: number
   estoqueFinal: number
   cmv: number
+  /** Preço unitário usado no CMV (última compra vinculada; fallback: cadastro). */
+  unitPrice: number
   // Quantidades físicas reais na unidade de medida do produto
   estoqueInicialQtd: number
   comprasQtd: number
@@ -44,6 +46,37 @@ export interface ProductConsumptionDetail {
   consumoQtd: number
   comprasCount: number
   hasInventoryData: boolean // true se o produto tem contagens ou registro de nível de estoque
+  /** Preço unitário usado no CMV (última compra vinculada; fallback: cadastro). */
+  unitPrice: number
+}
+
+/**
+ * Preço unitário para o CMV: o da compra vinculada MAIS RECENTE do produto até
+ * o fim do período apurado (nunca uma compra futura — em período passado não se
+ * usa preço de compra que ainda não tinha acontecido). Empate na data resolve
+ * pelo `created` mais recente. Compras com preço 0/ausente são ignoradas.
+ * Sem nenhuma compra elegível, devolve undefined — o chamador cai para o
+ * `price` do cadastro (média ponderada, que segue existindo para outros fins).
+ */
+export function getLastPurchaseUnitPrice(
+  compras: Compra[],
+  productId: string,
+  endDate: Date,
+): number | undefined {
+  const parseDate = (s: string) => new Date(String(s).split(' ')[0])
+  let latest: Compra | undefined
+  for (const c of compras) {
+    if (c.product_id !== productId || !(c.price > 0)) continue
+    const d = parseDate(c.date)
+    if (d > endDate) continue
+    if (!latest) {
+      latest = c
+      continue
+    }
+    const dl = parseDate(latest.date)
+    if (d > dl || (d.getTime() === dl.getTime() && c.created > latest.created)) latest = c
+  }
+  return latest ? latest.price || 0 : undefined
 }
 
 /**
@@ -77,11 +110,10 @@ export function calculateProductConsumption(
     0,
   )
 
-  // Preço unitário base: do produto cadastrado ou preço médio das compras do período
-  let unitPrice = product.price || 0
-  if (!unitPrice && comprasQtd > 0 && productCompras > 0) {
-    unitPrice = productCompras / comprasQtd
-  }
+  // Preço unitário do CMV: o da ÚLTIMA COMPRA VINCULADA do produto até o fim do
+  // período (nunca preço de compra futura). Fallback: preço do cadastro.
+  const lastPurchasePrice = getLastPurchaseUnitPrice(compras, product.id, endDate)
+  const unitPrice = lastPurchasePrice !== undefined ? lastPurchasePrice : product.price || 0
 
   // Verificar se o produto possui histórico de contagens ou nível de estoque
   const hasCounts = counts.some((c) => c.product_id === product.id)
@@ -103,6 +135,7 @@ export function calculateProductConsumption(
       consumoQtd: comprasQtd,
       comprasCount: matchingCompras.length,
       hasInventoryData: false,
+      unitPrice,
     }
   }
 
@@ -145,6 +178,7 @@ export function calculateProductConsumption(
     consumoQtd,
     comprasCount: matchingCompras.length,
     hasInventoryData: true,
+    unitPrice,
   }
 }
 
@@ -165,7 +199,10 @@ export function calculateCMV(
   )
 
   const breakdown = cmvProducts.map((product) => {
-    const unitPrice = product.price || 0
+    // Preço unitário do CMV: o da ÚLTIMA COMPRA VINCULADA do produto até o fim
+    // do período (nunca preço de compra futura). Fallback: preço do cadastro.
+    const lastPurchasePrice = getLastPurchaseUnitPrice(compras, product.id, endDate)
+    const unitPrice = lastPurchasePrice !== undefined ? lastPurchasePrice : product.price || 0
     const estoqueInicialQtd = getStockAtDate(
       product.id,
       startDate,
@@ -213,6 +250,7 @@ export function calculateCMV(
       comprasQtd,
       estoqueFinalQtd,
       consumoQtd,
+      unitPrice,
     }
   })
 

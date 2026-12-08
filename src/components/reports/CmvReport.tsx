@@ -833,8 +833,8 @@ export function CmvReport({ selectedCategoryIds = [], onPeriodChange }: CmvRepor
                                 <span className="text-xs text-zinc-500">
                                   Unidade:{' '}
                                   <strong className="text-zinc-700">{b.product.unit}</strong>
-                                  {b.product.price
-                                    ? ` • R$ ${b.product.price.toFixed(2)}/${b.product.unit}`
+                                  {b.unitPrice
+                                    ? ` • R$ ${b.unitPrice.toFixed(2)}/${b.product.unit}`
                                     : ''}
                                 </span>
                                 {/* Em mobile, exibe a categoria logo abaixo do nome */}

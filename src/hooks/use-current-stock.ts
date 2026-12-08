@@ -39,15 +39,28 @@ export function useCurrentStock({
   eventExitQtyByProduct,
   counts = [],
 }: UseCurrentStockInput) {
+  // Adaptador: contagens carregadas -> a lista leve {id, product_id, subarea_id,
+  // created} que a fonte única espera para validar a vigência por subárea.
+  const countRefs = useMemo(
+    () =>
+      counts.map((c) => ({
+        id: c.id,
+        product_id: c.product_id,
+        subarea_id: c.subarea_id,
+        created: c.created,
+      })),
+    [counts],
+  )
+
   const currentStockByProduct = useMemo(
     () =>
       buildCurrentStockByProduct(
         buildLevelsTotalByProduct(levels),
         latestAdjustmentByProduct,
         buildEventExitsTotalByProduct(exitsToEventStockExitLike(eventExitQtyByProduct)),
-        buildLatestCountByProduct(counts),
+        countRefs,
       ),
-    [levels, latestAdjustmentByProduct, eventExitQtyByProduct, counts],
+    [levels, latestAdjustmentByProduct, eventExitQtyByProduct, countRefs],
   )
 
   return { currentStockByProduct }
@@ -64,19 +77,6 @@ function exitsToEventStockExitLike(qtyByProduct: Map<string, number>): EventStoc
     exits.push({ product, quantity } as EventStockExit)
   }
   return exits
-}
-
-/** Adaptador: contagens carregadas -> mapa productId -> contagem mais recente. */
-function buildLatestCountByProduct(counts: InventoryCount[]) {
-  const map = new Map<string, { id: string; created: string }>()
-  for (const c of counts) {
-    if (!c.product_id) continue
-    const prev = map.get(c.product_id)
-    if (!prev || new Date(c.created) > new Date(prev.created)) {
-      map.set(c.product_id, { id: c.id, created: c.created })
-    }
-  }
-  return map
 }
 
 export { getCurrentStockForProduct }
