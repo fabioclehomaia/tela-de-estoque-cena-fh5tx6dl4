@@ -36,6 +36,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { getProducts, Product } from '@/services/products'
+import { Category } from '@/services/inventory'
 import { InactiveProductMark } from '@/components/shared/InactiveProductMark'
 import { AdjustedProductMark } from '@/components/shared/AdjustedProductMark'
 import { useStockAdjustments } from '@/hooks/use-stock-adjustments'
@@ -73,11 +74,17 @@ export type CmvSortColumn =
 
 interface CmvReportProps {
   selectedCategoryIds?: string[]
+  /** Categorias do cadastro, para o filtro local de categoria do relatório. */
+  categories?: Category[]
   /** Informa ao pai o início do período para busca de histórico no servidor. */
   onPeriodChange?: (startIso: string) => void
 }
 
-export function CmvReport({ selectedCategoryIds = [], onPeriodChange }: CmvReportProps) {
+export function CmvReport({
+  selectedCategoryIds = [],
+  categories = [],
+  onPeriodChange,
+}: CmvReportProps) {
   const [periodPreset, setPeriodPreset] = useState<PeriodPreset>('last_month')
   const [startDate, setStartDate] = useState(() => {
     const start = startOfMonth(new Date())
@@ -92,6 +99,8 @@ export function CmvReport({ selectedCategoryIds = [], onPeriodChange }: CmvRepor
   const [sortDirection, setSortDirection] = useState<'desc' | 'asc'>('desc')
 
   const [productSearch, setProductSearch] = useState('')
+  // Filtro local por categoria do produto ('all' = Todas).
+  const [categoryId, setCategoryId] = useState('all')
   const [loading, setLoading] = useState(true)
   const [products, setProducts] = useState<Product[]>([])
   const [compras, setCompras] = useState<Compra[]>([])
@@ -146,16 +155,23 @@ export function CmvReport({ selectedCategoryIds = [], onPeriodChange }: CmvRepor
     }
   }
 
-  // Produtos filtrados por categoria (recebidos da barra global de categorias da aba Relatórios)
+  // Produtos filtrados por categoria: pela barra global de categorias da aba
+  // Relatórios E pelo filtro local de categoria deste relatório.
   const categoryFilteredProducts = useMemo(() => {
-    if (selectedCategoryIds.length === 0) return products
-    return products.filter((p) => {
-      const matchStandardCat = p.category_id ? selectedCategoryIds.includes(p.category_id) : false
-      const costCat = p.cost_category ? `cost:${p.cost_category}` : undefined
-      const matchCostCat = costCat ? selectedCategoryIds.includes(costCat) : false
-      return matchStandardCat || matchCostCat
-    })
-  }, [products, selectedCategoryIds])
+    let list = products
+    if (selectedCategoryIds.length > 0) {
+      list = list.filter((p) => {
+        const matchStandardCat = p.category_id ? selectedCategoryIds.includes(p.category_id) : false
+        const costCat = p.cost_category ? `cost:${p.cost_category}` : undefined
+        const matchCostCat = costCat ? selectedCategoryIds.includes(costCat) : false
+        return matchStandardCat || matchCostCat
+      })
+    }
+    if (categoryId !== 'all') {
+      list = list.filter((p) => p.category_id === categoryId)
+    }
+    return list
+  }, [products, selectedCategoryIds, categoryId])
 
   // Cálculo de CMV para todos os produtos compatíveis no período. Os ajustes
   // de estoque entram pela DATA DA CONTAGEM retificada (CMV retroativo): um
@@ -199,7 +215,8 @@ export function CmvReport({ selectedCategoryIds = [], onPeriodChange }: CmvRepor
     )
   }, [products, compras, levels, counts, startDate, endDate, adjustments, eventExits])
 
-  const hasActiveFilter = selectedCategoryIds.length > 0 || productSearch.trim().length > 0
+  const hasActiveFilter =
+    selectedCategoryIds.length > 0 || categoryId !== 'all' || productSearch.trim().length > 0
 
   // Participação da seleção filtrada (categorias do topo e/ou busca) no CMV total
   const filterParticipation = useMemo(() => {
@@ -291,7 +308,7 @@ export function CmvReport({ selectedCategoryIds = [], onPeriodChange }: CmvRepor
       {/* Barra de Filtros: Seletor de período com atalhos + calendário customizado + busca por produto */}
       <Card className="border-zinc-200 shadow-sm bg-white">
         <CardContent className="p-4 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
             <div className="space-y-1.5 md:col-span-1">
               <Label className="text-xs font-semibold text-zinc-600">Período Selecionado</Label>
               <Select
@@ -362,9 +379,26 @@ export function CmvReport({ selectedCategoryIds = [], onPeriodChange }: CmvRepor
                 )}
               </div>
             </div>
+
+            <div className="space-y-1.5 md:col-span-1">
+              <Label className="text-xs font-semibold text-zinc-600">Categoria</Label>
+              <Select value={categoryId} onValueChange={setCategoryId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Todas as categorias" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todas</SelectItem>
+                  {categories.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
-          {(selectedCategoryIds.length > 0 || productSearch) && (
+          {(selectedCategoryIds.length > 0 || categoryId !== 'all' || productSearch) && (
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-zinc-100 text-xs text-zinc-600">
               <span className="font-medium text-zinc-500">Filtros ativos no CMV:</span>
               {selectedCategoryIds.length > 0 && (
@@ -373,6 +407,14 @@ export function CmvReport({ selectedCategoryIds = [], onPeriodChange }: CmvRepor
                   className="bg-emerald-50 text-emerald-800 border-emerald-200"
                 >
                   {selectedCategoryIds.length} categoria(s) selecionada(s) no topo
+                </Badge>
+              )}
+              {categoryId !== 'all' && (
+                <Badge
+                  variant="secondary"
+                  className="bg-emerald-50 text-emerald-800 border-emerald-200"
+                >
+                  Categoria: {categories.find((c) => c.id === categoryId)?.name || '—'}
                 </Badge>
               )}
               {productSearch && (

@@ -2679,6 +2679,7 @@ export default function Reports() {
         <TabsContent value="cmv">
           <CmvReport
             selectedCategoryIds={selectedCategoryIds}
+            categories={categories}
             onPeriodChange={handleCountsPeriodChange}
           />
         </TabsContent>
