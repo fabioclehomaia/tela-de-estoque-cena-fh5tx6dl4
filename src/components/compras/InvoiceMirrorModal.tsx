@@ -7,7 +7,7 @@ import { PriceVariationAlert } from '@/components/compras/PriceVariationAlert'
 import { checkPriceVariation } from '@/lib/price-variation'
 import { createCompra, CostCategory } from '@/services/compras'
 import { ProductSearchCombobox } from '@/components/compras/ProductSearchCombobox'
-import { getInventoryLevels } from '@/services/inventory_levels'
+
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import {
@@ -401,8 +401,6 @@ export function InvoiceMirrorModal({
       }
 
       // 2. Salvar cada item como compra no formato do sistema
-      const allLevels = await getInventoryLevels()
-
       let savedCount = 0
       let savedTotal = 0
       for (let i = 0; i < pendingItens.length; i++) {
@@ -455,28 +453,19 @@ export function InvoiceMirrorModal({
           return
         }
 
-        // Se tiver produto vinculado, atualizar preço médio ponderado
+        // Se tiver produto vinculado, atualizar o preço do cadastro com o preço
+        // unitário da ÚLTIMA compra (regra "Última compra" escolhida pelo
+        // usuário) — sem média ponderada do histórico.
         if (!it.is_avulso && it.product_id) {
           try {
             const product = products.find((p) => p.id === it.product_id)
             if (product) {
-              const productLevels = allLevels.filter((l) => l.product_id === product.id)
-              const volumeAntigo = productLevels.reduce((sum, l) => sum + (l.quantity || 0), 0)
-              const precoAntigo = product.price || 0
               const compraPrice = it.preco_unitario || it.valor_total / (it.quantidade || 1)
-              const compraQtd = it.quantidade || 1
-
-              let weightedPrice = compraPrice
-              if (volumeAntigo > 0 && precoAntigo > 0) {
-                weightedPrice =
-                  (precoAntigo * volumeAntigo + compraPrice * compraQtd) /
-                  (volumeAntigo + compraQtd)
-              }
-              weightedPrice = Math.round(weightedPrice * 100) / 100
-              await updateProduct(product.id, { price: weightedPrice })
+              const lastPurchasePrice = Math.round(compraPrice * 100) / 100
+              await updateProduct(product.id, { price: lastPurchasePrice })
             }
           } catch (pe) {
-            console.warn('Erro ao atualizar preço médio ponderado de item:', pe)
+            console.warn('Erro ao atualizar preço da última compra de item:', pe)
           }
         }
       }

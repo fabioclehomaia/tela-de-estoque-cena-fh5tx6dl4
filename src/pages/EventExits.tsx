@@ -201,8 +201,8 @@ export default function EventExits() {
         </h1>
         <p className="text-sm text-zinc-500 mt-1">
           Retirada de produtos do estoque regular para eventos. O custo é classificado na fonte
-          <span className="font-medium text-zinc-700"> Eventos</span> — não entra no CMV nem na
-          média ponderada de preço.
+          <span className="font-medium text-zinc-700"> Eventos</span> — não entra no CMV nem no
+          preço da última compra do cadastro.
         </p>
       </div>
 

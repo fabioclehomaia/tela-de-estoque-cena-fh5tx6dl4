@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { getCompras, createCompra, updateCompra, deleteCompra, Compra } from '@/services/compras'
 import { getProducts, updateProduct, Product } from '@/services/products'
-import { getInventoryLevels } from '@/services/inventory_levels'
+
 import { getFornecedores, Fornecedor } from '@/services/fornecedores'
 import { getProductPriceHistory, ProductPriceHistory } from '@/services/product_price_history'
 import { Badge } from '@/components/ui/badge'
@@ -262,29 +262,20 @@ export default function Purchases() {
         // Destaca a compra nova na listagem (o modal fecha logo abaixo)
         setRecentCompraId(created.id)
 
-        // Atualizar preço médio ponderado do produto (apenas na criação de nova
-        // compra). Compras da fonte "Eventos" ficam FORA da média ponderada.
+        // Atualizar o preço do cadastro com o preço unitário da ÚLTIMA compra
+        // vinculada (apenas na criação de nova compra) — regra escolhida pelo
+        // usuário ("Última compra"): sem média ponderada do histórico.
+        // Compras da fonte "Eventos" não atualizam o preço do cadastro.
         let priceUpdateWarning = false
         const costCat = created.cost_category || 'CMV'
         try {
           const product = products.find((p) => p.id === data.product_id)
           if (product && costCat !== 'Eventos') {
-            const allLevels = await getInventoryLevels()
-            const productLevels = allLevels.filter((l) => l.product_id === product.id)
-            const volumeAntigo = productLevels.reduce((sum, l) => sum + (l.quantity || 0), 0)
-            const precoAntigo = product.price || 0
-
-            let weightedPrice = data.price
-            if (volumeAntigo > 0 && precoAntigo > 0) {
-              weightedPrice =
-                (precoAntigo * volumeAntigo + data.price * data.quantity) /
-                (volumeAntigo + data.quantity)
-            }
-            weightedPrice = Math.round(weightedPrice * 100) / 100
-            await updateProduct(product.id, { price: weightedPrice })
+            const lastPurchasePrice = Math.round(data.price * 100) / 100
+            await updateProduct(product.id, { price: lastPurchasePrice })
           }
         } catch (priceErr) {
-          console.error('Falha ao atualizar preço médio ponderado do produto:', priceErr)
+          console.error('Falha ao atualizar preço da última compra do produto:', priceErr)
           priceUpdateWarning = true
         }
 

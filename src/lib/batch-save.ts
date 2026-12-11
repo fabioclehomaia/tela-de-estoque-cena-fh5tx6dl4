@@ -1,5 +1,4 @@
 import { createCompra } from '@/services/compras'
-import { getInventoryLevels } from '@/services/inventory_levels'
 import { updateProduct, Product } from '@/services/products'
 import { Compra, CostCategory } from '@/services/compras'
 import { toast } from 'sonner'
@@ -30,17 +29,11 @@ export interface BatchLineFailure {
   line: BatchLine
 }
 
-function getVolumeAntigo(allLevels: { product_id: string; quantity: number }[], productId: string) {
-  return allLevels
-    .filter((l) => l.product_id === productId)
-    .reduce((sum, l) => sum + (l.quantity || 0), 0)
-}
-
 /**
  * Grava as linhas do lote como compras individuais com cabeçalho comum
- * (fornecedor, data, nota fiscal, condição de pagamento) e atualiza o preço
- * médio ponderado de cada produto — a mesma fórmula usada na compra individual
- * e no espelho da nota: (preço_antigo×volume_antigo + preço_novo×qtd) / (volume_antigo+qtd).
+ * (fornecedor, data, nota fiscal, condição de pagamento) e atualiza o preço do
+ * cadastro de cada produto com o preço unitário da ÚLTIMA compra (regra
+ * "Última compra" escolhida pelo usuário) — sem média ponderada do histórico.
  *
  * Não é transacional no backend (PocketBase grava registro a registro); falhas
  * são coletadas por linha e devolvidas para o usuário reenviar só o que falhou.
@@ -50,7 +43,6 @@ export async function saveBatchCompras(
   lines: BatchLine[],
   products: Product[],
 ): Promise<{ saved: number; failures: BatchLineFailure[] }> {
-  const allLevels = await getInventoryLevels()
   const productsMap = new Map(products.map((p) => [p.id, p]))
   const failures: BatchLineFailure[] = []
   let saved = 0
@@ -89,26 +81,23 @@ export async function saveBatchCompras(
         reason: (err as Error)?.message || 'Erro desconhecido no backend',
         line,
       })
-      continue // preço médio só faz sentido se a compra foi gravada
+      continue // preço do cadastro só faz sentido atualizar se a compra foi gravada
     }
 
-    // Atualizar preço médio ponderado (mesma regra da compra individual)
+    // Atualizar o preço do cadastro com o preço unitário da ÚLTIMA compra
+    // vinculada (regra "Última compra" escolhida pelo usuário) — sem média
+    // ponderada do histórico.
     if (!line.is_avulso && line.product_id) {
       const product = productsMap.get(line.product_id)
       if (product) {
         try {
-          const volumeAntigo = getVolumeAntigo(allLevels, product.id)
-          const precoAntigo = product.price || 0
-          let weightedPrice = line.price
-          if (volumeAntigo > 0 && precoAntigo > 0) {
-            weightedPrice =
-              (precoAntigo * volumeAntigo + line.price * line.quantity) /
-              (volumeAntigo + line.quantity)
-          }
-          weightedPrice = Math.round(weightedPrice * 100) / 100
-          await updateProduct(product.id, { price: weightedPrice })
+          const lastPurchasePrice = Math.round(line.price * 100) / 100
+          await updateProduct(product.id, { price: lastPurchasePrice })
         } catch (priceErr) {
-          console.warn('Compra gravada, mas preço médio do produto não atualizou:', priceErr)
+          console.warn(
+            'Compra gravada, mas preço da última compra do produto não atualizou:',
+            priceErr,
+          )
           toast.warning(`Compra de ${label} gravada, mas o preço do produto não foi atualizado.`)
         }
       }
