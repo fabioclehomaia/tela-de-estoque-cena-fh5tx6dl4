@@ -1,6 +1,6 @@
 import { InventoryLevel } from '@/services/inventory_levels'
 import { EventStockExit } from '@/services/event_stock_exits'
-import type { StockAdjustment } from '@/services/stock_adjustments'
+import { buildAdjustmentsByCountId, type StockAdjustment } from '@/services/stock_adjustments'
 import { getAdjustmentDelta } from '@/lib/stock-time-machine'
 
 /**
@@ -127,32 +127,56 @@ export const buildLatestCountBySubarea = (
  * subárea de CADA contagem retificada — o mapa por produto+subárea é derivado
  * aqui, na fonte única.
  */
+export interface AdjustmentStateEntry {
+  /** Soma dos deltas dos ajustes VIGENTES do produto (um por subárea, no máximo). */
+  delta: number
+  /** true quando pelo menos um ajuste do produto vigora. */
+  active: boolean
+  /** Ajuste mais recente do produto (por data de gravação), vigente ou não. */
+  latestAdjustment?: StockAdjustment
+}
+
+/**
+ * Mapa productId -> estado dos ajustes. Recebe a LISTA COMPLETA de ajustes: um
+ * produto pode ter ajustes vigentes em subáreas diferentes ao mesmo tempo (ex.:
+ * retificar a contagem de 29/11 da subárea A e a de 06/12 da subárea B) — pegar
+ * só o ajuste "mais recente por produto" descartava o delta da outra subárea.
+ */
 export const buildActiveAdjustmentDeltaByProduct = (
-  latestAdjustmentByProduct: Map<string, StockAdjustment>,
+  adjustments: StockAdjustment[],
   counts: { id: string; product_id: string; subarea_id: string; created: string }[],
-): Map<string, { delta: number; active: boolean }> => {
+): Map<string, AdjustmentStateEntry> => {
+  // Último ajuste por contagem retificada: retificar a mesma contagem duas vezes
+  // gera vários ajustes — só o mais recente de cada contagem vale.
+  const latestByCount = buildAdjustmentsByCountId(adjustments)
   const latestByProductSubarea = buildLatestCountBySubarea(counts)
-  const map = new Map<string, { delta: number; active: boolean }>()
-  for (const [pid, adjustment] of latestAdjustmentByProduct) {
+  const map = new Map<string, AdjustmentStateEntry>()
+  for (const adjustment of latestByCount.values()) {
+    const pid = adjustment.product
+    const entry: AdjustmentStateEntry = map.get(pid) || { delta: 0, active: false }
+    if (
+      !entry.latestAdjustment ||
+      parseDb(adjustment.created) > parseDb(entry.latestAdjustment.created)
+    ) {
+      entry.latestAdjustment = adjustment
+    }
     const countId = adjustment.count || adjustment.expand?.count?.id || ''
     // Subárea da contagem retificada: vem do expand do ajuste ou da contagem carregada.
     const subareaId =
       adjustment.expand?.count?.subarea_id || counts.find((c) => c.id === countId)?.subarea_id || ''
-    let delta = 0
-    let active = false
     if (countId && !subareaId) {
       // Sem como saber a subárea (contagem não carregada): mantém o ajuste ativo
       // para não depender da janela em memória.
-      delta = getAdjustmentDelta(adjustment)
-      active = true
+      entry.delta += getAdjustmentDelta(adjustment)
+      entry.active = true
     } else {
       const latest = subareaId ? latestByProductSubarea.get(pid)?.get(subareaId) : undefined
       if (isAdjustmentActive(adjustment, latest)) {
-        delta = getAdjustmentDelta(adjustment)
-        active = true
+        entry.delta += getAdjustmentDelta(adjustment)
+        entry.active = true
       }
     }
-    map.set(pid, { delta, active })
+    map.set(pid, entry)
   }
   return map
 }
@@ -164,24 +188,24 @@ export const buildActiveAdjustmentDeltaByProduct = (
  */
 export const buildCurrentStockByProduct = (
   levelsTotalByProduct: Map<string, number>,
-  latestAdjustmentByProduct: Map<string, StockAdjustment>,
+  adjustments: StockAdjustment[],
   eventExitsTotalByProduct: Map<string, number>,
   counts: { id: string; product_id: string; subarea_id: string; created: string }[] = [],
 ): Map<string, CurrentStockInfo> => {
-  const adjustmentState = buildActiveAdjustmentDeltaByProduct(latestAdjustmentByProduct, counts)
+  const adjustmentState = buildActiveAdjustmentDeltaByProduct(adjustments, counts)
   const map = new Map<string, CurrentStockInfo>()
   const productIds = new Set<string>([
     ...levelsTotalByProduct.keys(),
-    ...latestAdjustmentByProduct.keys(),
+    ...adjustmentState.keys(),
     ...eventExitsTotalByProduct.keys(),
   ])
   for (const pid of productIds) {
     const levelsTotal = levelsTotalByProduct.get(pid) || 0
-    const latestAdjustment = latestAdjustmentByProduct.get(pid)
-    const { delta: adjustmentDelta, active: adjustmentActive } = adjustmentState.get(pid) || {
-      delta: 0,
-      active: false,
-    }
+    const {
+      delta: adjustmentDelta,
+      active: adjustmentActive,
+      latestAdjustment,
+    } = adjustmentState.get(pid) || { delta: 0, active: false, latestAdjustment: undefined }
     const eventExitsTotal = eventExitsTotalByProduct.get(pid) || 0
     map.set(pid, {
       total: levelsTotal + adjustmentDelta - eventExitsTotal,

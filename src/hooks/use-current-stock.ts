@@ -14,28 +14,34 @@ import {
 
 interface UseCurrentStockInput {
   levels: InventoryLevel[]
-  latestAdjustmentByProduct: Map<string, StockAdjustment>
+  /**
+   * LISTA COMPLETA de ajustes de estoque (não um mapa "mais recente por
+   * produto"): um produto pode ter ajustes vigentes em subáreas diferentes ao
+   * mesmo tempo — a fonte única (buildActiveAdjustmentDeltaByProduct) decide,
+   * por contagem retificada + subárea, quais deltas vigoram.
+   */
+  adjustments: StockAdjustment[]
   eventExitQtyByProduct: Map<string, number>
   /**
-   * Contagens carregadas em memória (janela do caller). Serve para descobrir a
-   * contagem mais recente de cada produto e validar se o ajuste ainda retifica
-   * a contagem mais recente. ATENÇÃO: se o caller carrega uma janela curta
-   * (ex.: Reports abre com 7 dias), a validação só enxerga o que foi carregado
-   * — a janela de 60 dias cobre os casos reais (29/11 a 06/12).
+   * Contagens carregadas em memória (janela do caller). Serve para validar a
+   * vigência do ajuste por subárea (regra: vale enquanto a contagem retificada
+   * for a mais recente da subárea). ATENÇÃO: se o caller carrega uma janela
+   * curta, a validação só enxerga o que foi carregado — a janela de 60 dias
+   * cobre os casos reais (29/11 a 06/12).
    */
   counts?: InventoryCount[]
 }
 
 /**
- * Hook que consolida o estoque atual por produto a partir dos mapas já
- * providos pelos hooks de realtime (useRecentAdjustments, useEventStockExits).
- * É o consumidor padrão da fonte única de verdade (src/lib/current-stock.ts):
- * Estoque Atual, Lista de Compras, modal de distribuição, relatório por área,
- * Auditoria e CMV passam por aqui.
+ * Hook que consolida o estoque atual por produto a partir dos dados já
+ * providos (níveis + ajustes + saídas de evento). É o consumidor padrão da
+ * fonte única de verdade (src/lib/current-stock.ts): Estoque Atual, Lista de
+ * Compras, modal de distribuição, relatório por área, Auditoria e CMV passam
+ * por aqui.
  */
 export function useCurrentStock({
   levels,
-  latestAdjustmentByProduct,
+  adjustments,
   eventExitQtyByProduct,
   counts = [],
 }: UseCurrentStockInput) {
@@ -56,11 +62,11 @@ export function useCurrentStock({
     () =>
       buildCurrentStockByProduct(
         buildLevelsTotalByProduct(levels),
-        latestAdjustmentByProduct,
+        adjustments,
         buildEventExitsTotalByProduct(exitsToEventStockExitLike(eventExitQtyByProduct)),
         countRefs,
       ),
-    [levels, latestAdjustmentByProduct, eventExitQtyByProduct, countRefs],
+    [levels, adjustments, eventExitQtyByProduct, countRefs],
   )
 
   return { currentStockByProduct }

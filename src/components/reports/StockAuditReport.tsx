@@ -83,7 +83,7 @@ export default function StockAuditReport({
 }: Props) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [adjustments, setAdjustments] = useState<StockAdjustment[]>([])
+  const [adjustmentRows, setAdjustmentRows] = useState<StockAdjustment[]>([])
   const [counts, setCounts] = useState<InventoryCount[]>([])
   const [subareas, setSubareas] = useState<Subarea[]>([])
   const [products, setProducts] = useState<Product[]>([])
@@ -107,11 +107,11 @@ export default function StockAuditReport({
     }
   }, [])
   useRealtime<RecordModel & InventoryLevel>('inventory_levels', onLevelsEvent)
-  const { latestAdjustmentByProduct } = useRecentAdjustments()
+  const { adjustments } = useRecentAdjustments()
   const { exits, exitQuantityByProduct: eventExitQtyByProduct } = useEventStockExits()
   const { currentStockByProduct } = useCurrentStock({
     levels,
-    latestAdjustmentByProduct,
+    adjustments,
     eventExitQtyByProduct,
     // Mesma regra do Estoque Atual: com contagem posterior à contagem
     // retificada, o ajuste vira histórico e o estoque atual é só a nova contagem.
@@ -137,7 +137,7 @@ export default function StockAuditReport({
     ])
       .then(([adj, cnt, s, prd, lv]) => {
         if (cancelled) return
-        setAdjustments(adj)
+        setAdjustmentRows(adj)
         setCounts(cnt)
         setSubareas(s)
         setProducts(prd)
@@ -196,13 +196,13 @@ export default function StockAuditReport({
   const events = useMemo(
     () =>
       buildAuditEvents(
-        adjustments as StockAdjustmentLike[],
+        adjustmentRows as StockAdjustmentLike[],
         variations,
         countUsers,
         exits,
         productInfoById,
       ),
-    [adjustments, variations, countUsers, exits, productInfoById],
+    [adjustmentRows, variations, countUsers, exits, productInfoById],
   )
 
   const filtered = useMemo(() => {

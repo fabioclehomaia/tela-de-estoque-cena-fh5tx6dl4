@@ -204,19 +204,20 @@ export default function Reports() {
   }, [toast])
 
   // Ajustes de estoque: carregados uma vez e mantidos ao vivo por realtime.
-  // O Estoque Atual aplica o delta do ajuste mais recente sobre o nível contado.
-  const { latestAdjustmentByProduct } = useRecentAdjustments()
+  // A fonte única aplica o delta de cada ajuste VIGENTE (por subárea) sobre o
+  // nível contado — a lista completa é passada, não só o mais recente.
+  const { adjustments } = useRecentAdjustments()
   // Saídas para evento abatem o estoque atual do produto (fonte retroativa,
   // como os ajustes: inventory_levels guardam o valor contado).
   const { exitQuantityByProduct: eventExitQtyByProduct } = useEventStockExits()
 
-  // FONTE ÚNICA DE VERDADE do estoque atual por produto (níveis + delta do
-  // ajuste mais recente − saídas para evento). Estoque Atual, Lista de Compras,
-  // modal de distribuição por subárea, relatório por área, Auditoria e CMV
-  // passam por este mapa — nenhuma tela soma níveis isoladamente.
+  // FONTE ÚNICA DE VERDADE do estoque atual por produto (níveis + delta dos
+  // ajustes vigentes por subárea − saídas para evento). Estoque Atual, Lista
+  // de Compras, modal de distribuição por subárea, relatório por área,
+  // Auditoria e CMV passam por este mapa — nenhuma tela soma níveis isoladamente.
   const { currentStockByProduct } = useCurrentStock({
     levels,
-    latestAdjustmentByProduct,
+    adjustments,
     eventExitQtyByProduct,
     // A contagem mais recente do produto decide se o ajuste ainda vale: com
     // contagem posterior à contagem retificada, o ajuste vira histórico e o
@@ -635,7 +636,7 @@ export default function Reports() {
     products,
     subareas,
     areas,
-    latestAdjustmentByProduct,
+    adjustments,
     eventExitQtyByProduct,
     searchQuery,
     selectedCategoryIds,

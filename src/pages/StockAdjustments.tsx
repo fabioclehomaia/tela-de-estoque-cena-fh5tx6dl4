@@ -483,7 +483,7 @@ export default function StockAdjustments() {
                   <TableBody>
                     {visibleItems.map((c) => {
                       const product = c.expand?.product_id
-                      const alreadyAdjusted = adjustedByCountId.has(c.id)
+                      const alreadyAdjusted = adjustedByCountId.has(effective.id)
                       // Todas as contagens deste produto (mais recente primeiro):
                       // base para escolher QUAL contagem será retificada.
                       const countOptions = countsByProduct.get(c.product_id) || [c]
@@ -571,13 +571,14 @@ export default function StockAdjustments() {
                                 type="number"
                                 step="any"
                                 min="0"
+                                aria-label={`Novo valor para ${product?.name || 'produto'} (contagem de ${formatCountDate(effective.created)})`}
                                 className="w-28 text-right"
-                                placeholder={String(c.counted_quantity)}
-                                value={edits[`${c.product_id}::${c.id}`] ?? ''}
+                                placeholder={String(effective.counted_quantity)}
+                                value={edits[`${c.product_id}::${effective.id}`] ?? ''}
                                 onChange={(e) =>
                                   setEdits((prev) => ({
                                     ...prev,
-                                    [`${c.product_id}::${c.id}`]: e.target.value,
+                                    [`${c.product_id}::${effective.id}`]: e.target.value,
                                   }))
                                 }
                               />
