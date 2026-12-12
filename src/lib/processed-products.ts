@@ -2,9 +2,10 @@ import { Product } from '@/services/products'
 
 /**
  * Categoria "PROCESSADOS" (coleção `categories`, id fixo jjxz2doywld3r6l):
- * itens produzidos na cozinha (sorvetes, pudins, xaropes, molhos etc.), que
- * NÃO devem ser lançados como compra nem contabilizados em totais de compras
- * e CMV — o custo deles entra pela matéria-prima.
+ * itens produzidos na cozinha (sorvetes, pudins, xaropes, molhos etc.).
+ * NÃO devem ser lançados como compra (totais de compras os ignoram). No CMV
+ * entram com regra própria: (estoque inicial − estoque final) × preço do
+ * cadastro (products.price), sem parcela de compra.
  */
 export const PROCESSED_CATEGORY_ID = 'jjxz2doywld3r6l'
 export const PROCESSED_CATEGORY_NAME = 'PROCESSADOS'

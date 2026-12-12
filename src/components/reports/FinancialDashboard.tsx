@@ -48,7 +48,6 @@ import { InactiveProductMark } from '@/components/shared/InactiveProductMark'
 import { calculateProductConsumption } from '@/lib/cmv-utils'
 import { useStockAdjustments } from '@/hooks/use-stock-adjustments'
 import { useEventStockExits } from '@/hooks/use-event-stock-exits'
-import { isProcessedProduct } from '@/lib/processed-products'
 
 const formatCurrency = (v: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v)
@@ -151,11 +150,10 @@ export function FinancialDashboard({
 
     return COST_CATEGORIES.filter((cat) => selectedCategories.includes(cat))
       .map((cat) => {
-        // Produtos PROCESSADOS (produzidos na cozinha) ficam fora dos
-        // totais de compras e consumo — o custo entra pela matéria-prima.
-        let catProducts = products.filter(
-          (p) => (p.cost_category || 'CMV') === cat && !isProcessedProduct(p),
-        )
+        // Produtos PROCESSADOS entram no modo "Consumo Real" com regra própria
+        // ((EI − EF) × preço do cadastro, em cmv-utils); no modo "Gasto com
+        // Compras" as compras deles são desconsideradas (não são lançadas).
+        let catProducts = products.filter((p) => (p.cost_category || 'CMV') === cat)
         if (selectedCategoryIds.length > 0) {
           catProducts = catProducts.filter((p) => {
             const matchStandard = p.category_id

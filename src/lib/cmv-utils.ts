@@ -135,10 +135,12 @@ export function calculateProductConsumption(
   adjustments: StockAdjustment[] = [],
   eventExits: EventStockExit[] = [],
 ): ProductConsumptionDetail {
+  // Compras de produtos PROCESSADOS não contabilizam como compra/consumo:
+  // o CMV deles é (estoque inicial − estoque final) × preço do cadastro.
+  const processed = isProcessedProduct(product)
   const matchingCompras = compras.filter((c) => {
     if (c.product_id !== product.id) return false
-    // Compras de produtos PROCESSADOS não contabilizam como compra/consumo
-    if (isProcessedProduct(product)) return false
+    if (processed) return false
     const d = new Date(c.date.split(' ')[0])
     return d >= startDate && d <= endDate
   })
@@ -190,18 +192,21 @@ export function calculateProductConsumption(
     eventExits,
   )
 
-  // Preço unitário do CMV: média ponderada de duas parcelas (estoque anterior ×
-  // preço vigente + última compra do período × preço dela). Fallback: cadastro.
-  const unitPrice =
-    getLastPurchaseUnitPrice(
-      compras,
-      product.id,
-      startDate,
-      endDate,
-      estoqueInicialQtd,
-      product.price || 0,
-    ) ??
-    (product.price || 0)
+  // Preço unitário do CMV: para PROCESSADOS é sempre o preço do cadastro
+  // (compras desconsideradas); para matéria-prima, média ponderada de duas
+  // parcelas (estoque anterior × preço vigente + última compra do período ×
+  // preço dela). Fallback: cadastro.
+  const unitPrice = processed
+    ? product.price || 0
+    : (getLastPurchaseUnitPrice(
+        compras,
+        product.id,
+        startDate,
+        endDate,
+        estoqueInicialQtd,
+        product.price || 0,
+      ) ??
+      (product.price || 0))
 
   // Saídas para evento DENTRO do período: o estoque final já caiu com elas,
   // mas o custo não é consumo do restaurante (vai para a fonte "Eventos") —
@@ -239,13 +244,14 @@ export function calculateCMV(
   adjustments: StockAdjustment[] = [],
   eventExits: EventStockExit[] = [],
 ): CMVResult {
-  // Produtos PROCESSADOS (produzidos na cozinha) entram no CMV pela matéria-
-  // prima: excluídos do breakdown e, portanto, de todos os totais.
-  const cmvProducts = products.filter(
-    (p) => (!p.cost_category || p.cost_category === 'CMV') && !isProcessedProduct(p),
-  )
+  // Processados ENTRAM no breakdown e nos totais, com regra própria:
+  //   CMV = (estoque inicial − estoque final) × preço do cadastro,
+  // sem parcela de compra (as compras deles são desconsideradas).
+  // Matéria-prima segue como está: EI + compras − EF.
+  const cmvProducts = products.filter((p) => !p.cost_category || p.cost_category === 'CMV')
 
   const breakdown = cmvProducts.map((product) => {
+    const processed = isProcessedProduct(product)
     const estoqueInicialQtd = getStockAtDate(
       product.id,
       startDate,
@@ -263,23 +269,27 @@ export function calculateCMV(
       eventExits,
     )
 
-    // Preço unitário do CMV: média ponderada de duas parcelas (estoque anterior ×
+    // Preço unitário do CMV: para PROCESSADOS é sempre o preço do cadastro;
+    // para matéria-prima, média ponderada de duas parcelas (estoque anterior ×
     // preço vigente + última compra do período × preço dela). Fallback: cadastro.
-    const unitPrice =
-      getLastPurchaseUnitPrice(
-        compras,
-        product.id,
-        startDate,
-        endDate,
-        estoqueInicialQtd,
-        product.price || 0,
-      ) ??
-      (product.price || 0)
+    const unitPrice = processed
+      ? product.price || 0
+      : (getLastPurchaseUnitPrice(
+          compras,
+          product.id,
+          startDate,
+          endDate,
+          estoqueInicialQtd,
+          product.price || 0,
+        ) ??
+        (product.price || 0))
 
     const exitsInRangeQtd = getEventExitsInRange(eventExits, product.id, startDate, endDate)
 
     const matchingCompras = compras.filter((c) => {
       if (c.product_id !== product.id) return false
+      // Compras de processados ficam fora (sem dupla contagem com matéria-prima)
+      if (processed) return false
       const d = new Date(c.date)
       return d >= startDate && d <= endDate
     })
@@ -294,6 +304,7 @@ export function calculateCMV(
     const estoqueFinal = estoqueFinalQtd * unitPrice
     // A saída para evento derruba o estoque final, mas o custo dela não é CMV:
     // desconta a quantidade saída para evento do consumo apurado do período.
+    // Processados: compras zeradas ⇒ CMV = (EI − EF − saídas evento) × cadastro.
     const cmv = estoqueInicial + productCompras - estoqueFinal - exitsInRangeQtd * unitPrice
     const consumoQtd = estoqueInicialQtd + comprasQtd - estoqueFinalQtd - exitsInRangeQtd
 
