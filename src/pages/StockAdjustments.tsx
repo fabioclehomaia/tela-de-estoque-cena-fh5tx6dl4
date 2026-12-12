@@ -483,13 +483,13 @@ export default function StockAdjustments() {
                   <TableBody>
                     {visibleItems.map((c) => {
                       const product = c.expand?.product_id
+                      // Contagem efetiva (a escolhida no seletor ou a mais recente):
+                      // é dela que sai o "estoque anterior" da retificação.
+                      const effective = effectiveCountOf(c.product_id) || c
                       const alreadyAdjusted = adjustedByCountId.has(effective.id)
                       // Todas as contagens deste produto (mais recente primeiro):
                       // base para escolher QUAL contagem será retificada.
                       const countOptions = countsByProduct.get(c.product_id) || [c]
-                      // Contagem efetiva (a escolhida no seletor ou a mais recente):
-                      // é dela que sai o "estoque anterior" da retificação.
-                      const effective = effectiveCountOf(c.product_id) || c
                       return (
                         <TableRow key={c.id}>
                           <TableCell className="font-medium text-zinc-900">
