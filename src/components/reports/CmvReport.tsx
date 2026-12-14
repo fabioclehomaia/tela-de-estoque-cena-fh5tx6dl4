@@ -47,6 +47,7 @@ import { InventoryCount } from '@/services/inventory_counts'
 import { useInventoryCounts } from '@/hooks/use-inventory-counts'
 import { getFaturamentos, Faturamento } from '@/services/faturamento'
 import { calculateCMV } from '@/lib/cmv-utils'
+import { COST_CATEGORIES, CostCategoryType } from '@/lib/cost-categories'
 
 const formatCurrency = (v: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v)
@@ -101,6 +102,9 @@ export function CmvReport({
   const [productSearch, setProductSearch] = useState('')
   // Filtro local por categoria do produto ('all' = Todas).
   const [categoryId, setCategoryId] = useState('all')
+  // Filtro local por TIPO DE DESPESA (cost_category das compras/produtos):
+  // 'all' = Todos os tipos.
+  const [costCategory, setCostCategory] = useState<'all' | CostCategoryType>('all')
   const [loading, setLoading] = useState(true)
   const [products, setProducts] = useState<Product[]>([])
   const [compras, setCompras] = useState<Compra[]>([])
@@ -155,8 +159,8 @@ export function CmvReport({
     }
   }
 
-  // Produtos filtrados por categoria: pela barra global de categorias da aba
-  // Relatórios E pelo filtro local de categoria deste relatório.
+  // Produtos filtrados pela barra global de categorias da aba Relatórios, pelo
+  // filtro local de categoria deste relatório E pelo filtro de tipo de despesa.
   const categoryFilteredProducts = useMemo(() => {
     let list = products
     if (selectedCategoryIds.length > 0) {
@@ -187,6 +191,9 @@ export function CmvReport({
       safeDate(endDate),
       adjustments,
       eventExits,
+      // 'all' = comportamento padrão (matéria-prima 'CMV'); um tipo de
+      // despesa isola os itens daquele tipo.
+      costCategory === 'all' ? undefined : costCategory,
     )
   }, [
     categoryFilteredProducts,
@@ -197,6 +204,7 @@ export function CmvReport({
     endDate,
     adjustments,
     eventExits,
+    costCategory,
   ])
 
   // CMV TOTAL do período, calculado sobre TODOS os produtos — independe dos
@@ -216,21 +224,38 @@ export function CmvReport({
   }, [products, compras, levels, counts, startDate, endDate, adjustments, eventExits])
 
   const hasActiveFilter =
-    selectedCategoryIds.length > 0 || categoryId !== 'all' || productSearch.trim().length > 0
+    selectedCategoryIds.length > 0 ||
+    categoryId !== 'all' ||
+    costCategory !== 'all' ||
+    productSearch.trim().length > 0
 
-  // Participação da seleção filtrada (categorias do topo e/ou busca) no CMV total
+  // Participação da seleção filtrada (categorias do topo, categoria local e/ou
+  // busca) no CMV total do período. Quando o filtro de TIPO DE DESPESA está
+  // ativo, o próprio breakdown já vem restrito àquele tipo — então a
+  // participação é medida contra o CMV total do período (todos os produtos).
   const filterParticipation = useMemo(() => {
     if (!fullCmvResult || !hasActiveFilter) return null
     const filteredIds = new Set(categoryFilteredProducts.map((p) => p.id))
     const query = productSearch.toLowerCase().trim()
-    const sum = fullCmvResult.breakdown.reduce((acc, b) => {
+    // Com o filtro de tipo de despesa ativo, o breakdown do cmvResult JÁ vem
+    // restrito — usamos ele direto. Sem o filtro, a lógica anterior segue:
+    // somar os produtos que passam por categoria do topo / categoria local / busca.
+    const source = costCategory !== 'all' ? (cmvResult?.breakdown ?? []) : fullCmvResult.breakdown
+    const sum = source.reduce((acc, b) => {
       const inCategory = filteredIds.size === 0 || filteredIds.has(b.product.id)
       const matchesSearch = !query || b.product.name.toLowerCase().includes(query)
       return inCategory && matchesSearch ? acc + b.cmv : acc
     }, 0)
     const percent = fullCmvResult.totalCMV > 0 ? (sum / fullCmvResult.totalCMV) * 100 : 0
     return { sum, percent, total: fullCmvResult.totalCMV }
-  }, [fullCmvResult, categoryFilteredProducts, productSearch, hasActiveFilter])
+  }, [
+    fullCmvResult,
+    cmvResult,
+    categoryFilteredProducts,
+    productSearch,
+    hasActiveFilter,
+    costCategory,
+  ])
 
   // Produtos do breakdown filtrados pela lupa/busca por texto de produto específico e reordenados simultaneamente
   const displayedBreakdown = useMemo(() => {
@@ -396,9 +421,35 @@ export function CmvReport({
                 </SelectContent>
               </Select>
             </div>
+
+            {/* Filtro por TIPO DE DESPESA (cost_category das compras/produtos):
+                isola os itens daquele tipo no breakdown, nos totais e no
+                detalhamento por produto. */}
+            <div className="space-y-1.5 md:col-span-1">
+              <Label className="text-xs font-semibold text-zinc-600">Tipo de Despesa</Label>
+              <Select
+                value={costCategory}
+                onValueChange={(v) => setCostCategory(v as 'all' | CostCategoryType)}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Todos os tipos" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Todos</SelectItem>
+                  {COST_CATEGORIES.map((cat) => (
+                    <SelectItem key={cat} value={cat}>
+                      {cat === 'CMV' ? 'CMV (matéria-prima)' : cat}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
-          {(selectedCategoryIds.length > 0 || categoryId !== 'all' || productSearch) && (
+          {(selectedCategoryIds.length > 0 ||
+            categoryId !== 'all' ||
+            costCategory !== 'all' ||
+            productSearch) && (
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-zinc-100 text-xs text-zinc-600">
               <span className="font-medium text-zinc-500">Filtros ativos no CMV:</span>
               {selectedCategoryIds.length > 0 && (
@@ -415,6 +466,14 @@ export function CmvReport({
                   className="bg-emerald-50 text-emerald-800 border-emerald-200"
                 >
                   Categoria: {categories.find((c) => c.id === categoryId)?.name || '—'}
+                </Badge>
+              )}
+              {costCategory !== 'all' && (
+                <Badge
+                  variant="secondary"
+                  className="bg-emerald-50 text-emerald-800 border-emerald-200"
+                >
+                  Tipo de Despesa: {costCategory}
                 </Badge>
               )}
               {productSearch && (
@@ -451,7 +510,10 @@ export function CmvReport({
                 </h2>
                 <p className="text-xs text-emerald-100/80">
                   Período: {startDate} até {endDate} •{' '}
-                  {filteredProductsCount(categoryFilteredProducts.length)}
+                  {filteredProductsCount(cmvResult?.breakdown.length ?? 0)}
+                  {costCategory !== 'all' && (
+                    <span className="font-semibold text-emerald-100"> • Tipo: {costCategory}</span>
+                  )}
                 </p>
               </div>
               {/* Informação do filtro ativo (se houver busca por produto) */}
@@ -547,7 +609,9 @@ export function CmvReport({
                 <span className="text-[11px] text-amber-700/80 sm:text-right shrink-0">
                   {productSearch
                     ? `Busca: "${productSearch}"`
-                    : `${selectedCategoryIds.length} categoria(s) selecionada(s)`}
+                    : costCategory !== 'all'
+                      ? `Tipo de Despesa: ${costCategory}`
+                      : `${selectedCategoryIds.length} categoria(s) selecionada(s)`}
                 </span>
               </CardContent>
             </Card>
@@ -737,6 +801,7 @@ export function CmvReport({
                           </button>
                         </TableHead>
                         <TableHead className="hidden sm:table-cell">Categoria</TableHead>
+                        <TableHead className="hidden sm:table-cell">Tipo de Despesa</TableHead>
                         <TableHead className="text-right hidden sm:table-cell">
                           <button
                             type="button"
@@ -885,6 +950,20 @@ export function CmvReport({
                                     {b.product.expand?.category_id?.name || '-'}
                                   </Badge>
                                 </span>
+                                {/* Em mobile, o tipo de despesa também aparece
+                                    junto ao nome para conferir o cadastro */}
+                                <span className="sm:hidden">
+                                  <Badge
+                                    variant="outline"
+                                    className={
+                                      b.product.cost_category && b.product.cost_category !== 'CMV'
+                                        ? 'text-[10px] py-0 px-1.5 bg-amber-50 text-amber-800 border-amber-200'
+                                        : 'text-[10px] py-0 px-1.5'
+                                    }
+                                  >
+                                    {b.product.cost_category || 'CMV'}
+                                  </Badge>
+                                </span>
                               </div>
                               {/* Em mobile, exibe resumo rápido de compras e consumo */}
                               <div className="sm:hidden mt-1 text-xs text-zinc-600 flex items-center gap-2 flex-wrap">
@@ -906,6 +985,18 @@ export function CmvReport({
                             <TableCell className="hidden sm:table-cell">
                               <Badge variant="outline" className="text-xs">
                                 {b.product.expand?.category_id?.name || '-'}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="hidden sm:table-cell">
+                              <Badge
+                                variant="outline"
+                                className={
+                                  b.product.cost_category && b.product.cost_category !== 'CMV'
+                                    ? 'text-xs bg-amber-50 text-amber-800 border-amber-200'
+                                    : 'text-xs'
+                                }
+                              >
+                                {b.product.cost_category || 'CMV'}
                               </Badge>
                             </TableCell>
                             <TableCell className="text-right hidden sm:table-cell">
@@ -973,7 +1064,7 @@ export function CmvReport({
                       })}
                       {displayedBreakdown.length === 0 && (
                         <TableRow>
-                          <TableCell colSpan={7} className="text-center text-zinc-500 py-6 text-sm">
+                          <TableCell colSpan={8} className="text-center text-zinc-500 py-6 text-sm">
                             {productSearch
                               ? `Nenhum produto encontrado com o termo "${productSearch}".`
                               : 'Nenhum produto CMV encontrado para os filtros e período selecionados.'}

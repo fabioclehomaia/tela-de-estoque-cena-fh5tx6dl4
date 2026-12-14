@@ -3,6 +3,7 @@ import { InventoryCount } from '@/services/inventory_counts'
 import { Compra } from '@/services/compras'
 import { Product } from '@/services/products'
 import { isProcessedProduct } from '@/lib/processed-products'
+import { CostCategoryType } from '@/lib/cost-categories'
 import { StockAdjustment } from '@/services/stock_adjustments'
 import { EventStockExit } from '@/services/event_stock_exits'
 import { endOfDay } from 'date-fns'
@@ -127,6 +128,19 @@ export function getLastPurchaseUnitPrice(
 
   if (totalQtd <= 0) return undefined
   return (prevValue + purchaseValue) / totalQtd
+}
+
+/**
+ * Fonte de custo relevante para o CMV. Matéria-prima é todo produto sem
+ * `cost_category` ou com 'CMV'. Os demais tipos (Operacional, Eventos,
+ * Alimentação de funcionários etc.) são DESPESAS, não CMV: seguem o mesmo
+ * motor de estoque, mas podem ser isolados pelo filtro "Tipo de Despesa"
+ * da aba CMV (cena-risotteria).
+ */
+export type CmvCostSourceFilter = 'cmv_raw_material' | CostCategoryType
+
+function isCmvCostSource(product: Pick<Product, 'cost_category'>): boolean {
+  return !product.cost_category || product.cost_category === 'CMV'
 }
 
 /**
@@ -261,12 +275,22 @@ export function calculateCMV(
   endDate: Date,
   adjustments: StockAdjustment[] = [],
   eventExits: EventStockExit[] = [],
+  // Filtro opcional por TIPO DE DESPESA (aba CMV):
+  //  − undefined (padrão): comportamento atual — só matéria-prima ('CMV');
+  //  − 'cmv_raw_material': idem, explícito;
+  //  − um tipo de `cost_category` (ex.: 'Operacional'): isola os itens
+  //    DESSE tipo. A regra de cálculo por produto não muda — apenas quem entra.
+  costSourceFilter?: CmvCostSourceFilter,
 ): CMVResult {
   // Processados ENTRAM no breakdown e nos totais, com regra própria:
   //   CMV = (estoque inicial − estoque final) × preço do cadastro,
   // sem parcela de compra (as compras deles são desconsideradas).
   // Matéria-prima segue como está: EI + compras − EF.
-  const cmvProducts = products.filter((p) => !p.cost_category || p.cost_category === 'CMV')
+  const cmvProducts = products.filter((p) =>
+    costSourceFilter && costSourceFilter !== 'cmv_raw_material'
+      ? (p.cost_category || 'CMV') === costSourceFilter
+      : isCmvCostSource(p),
+  )
 
   const breakdown = cmvProducts.map((product) => {
     const processed = isProcessedProduct(product)
@@ -347,11 +371,17 @@ export function calculateCMV(
     }
   })
 
-  // Compras avulsas cuja fonte de custo seja 'CMV' no período
+  // Compras avulsas (sem produto vinculado) no período, na fonte de custo
+  // selecionada: padrão/`cmv_raw_material` = só 'CMV'; com filtro por tipo,
+  // apenas as daquele tipo (mesma regra dos produtos acima).
   const avulsasCMV = compras.filter((c) => {
     if (!c.is_avulsa && c.product_id) return false
     const costCat = c.cost_category || 'CMV'
-    if (costCat !== 'CMV') return false
+    if (costSourceFilter && costSourceFilter !== 'cmv_raw_material') {
+      if (costCat !== costSourceFilter) return false
+    } else if (costCat !== 'CMV') {
+      return false
+    }
     const d = new Date(c.date.split(' ')[0])
     return d >= startDate && d <= endDate
   })
