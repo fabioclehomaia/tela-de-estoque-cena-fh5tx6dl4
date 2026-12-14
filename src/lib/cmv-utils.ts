@@ -5,9 +5,20 @@ import { Product } from '@/services/products'
 import { isProcessedProduct } from '@/lib/processed-products'
 import { StockAdjustment } from '@/services/stock_adjustments'
 import { EventStockExit } from '@/services/event_stock_exits'
+import { endOfDay } from 'date-fns'
 import { getStockAtDate, getEventExitsInRange } from '@/lib/stock-time-machine'
 
 export { getStockAtDate }
+
+/**
+ * Marco temporal do FIM do período de CMV: 23:59:59.999 do último dia.
+ * O estoque final é lido nesse marco (e não em 00:00 do último dia) para que a
+ * contagem de FECHAMENTO feita durante o último dia entre como estoque final
+ * do período — e, por continuidade, como estoque inicial do período seguinte.
+ * O estoque inicial (00:00 do primeiro dia) e o filtro de compras permanecem
+ * exatamente como estavam.
+ */
+const periodEndMarker = (endDate: Date): Date => endOfDay(endDate)
 
 export interface CMVBreakdown {
   product: Product
@@ -183,9 +194,11 @@ export function calculateProductConsumption(
     adjustments,
     eventExits,
   )
+  // Estoque final no marco de virada do dia (23:59:59.999 do último dia):
+  // contagem de fechamento do último dia entra no período.
   const estoqueFinalQtd = getStockAtDate(
     product.id,
-    endDate,
+    periodEndMarker(endDate),
     levels,
     counts,
     adjustments,
@@ -211,7 +224,12 @@ export function calculateProductConsumption(
   // Saídas para evento DENTRO do período: o estoque final já caiu com elas,
   // mas o custo não é consumo do restaurante (vai para a fonte "Eventos") —
   // devolvemos a quantidade ao consumo apurado para não inflar o CMV.
-  const exitsInRangeQtd = getEventExitsInRange(eventExits, product.id, startDate, endDate)
+  const exitsInRangeQtd = getEventExitsInRange(
+    eventExits,
+    product.id,
+    startDate,
+    periodEndMarker(endDate),
+  )
 
   const estoqueInicial = estoqueInicialQtd * unitPrice
   const estoqueFinal = estoqueFinalQtd * unitPrice
@@ -260,9 +278,11 @@ export function calculateCMV(
       adjustments,
       eventExits,
     )
+    // Estoque final no marco de virada do dia (23:59:59.999 do último dia):
+    // contagem de fechamento do último dia entra no período.
     const estoqueFinalQtd = getStockAtDate(
       product.id,
-      endDate,
+      periodEndMarker(endDate),
       levels,
       counts,
       adjustments,
@@ -284,7 +304,12 @@ export function calculateCMV(
         ) ??
         (product.price || 0))
 
-    const exitsInRangeQtd = getEventExitsInRange(eventExits, product.id, startDate, endDate)
+    const exitsInRangeQtd = getEventExitsInRange(
+      eventExits,
+      product.id,
+      startDate,
+      periodEndMarker(endDate),
+    )
 
     const matchingCompras = compras.filter((c) => {
       if (c.product_id !== product.id) return false
