@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import pb from '@/lib/pocketbase/client'
-import { Product, updateProduct } from '@/services/products'
+import { Product } from '@/services/products'
 import { Fornecedor, createFornecedor } from '@/services/fornecedores'
 import { ProductPriceHistory } from '@/services/product_price_history'
 import { PriceVariationAlert } from '@/components/compras/PriceVariationAlert'
@@ -453,21 +453,9 @@ export function InvoiceMirrorModal({
           return
         }
 
-        // Se tiver produto vinculado, atualizar o preço do cadastro com o preço
-        // unitário da ÚLTIMA compra (regra "Última compra" escolhida pelo
-        // usuário) — sem média ponderada do histórico.
-        if (!it.is_avulso && it.product_id) {
-          try {
-            const product = products.find((p) => p.id === it.product_id)
-            if (product) {
-              const compraPrice = it.preco_unitario || it.valor_total / (it.quantidade || 1)
-              const lastPurchasePrice = Math.round(compraPrice * 100) / 100
-              await updateProduct(product.id, { price: lastPurchasePrice })
-            }
-          } catch (pe) {
-            console.warn('Erro ao atualizar preço da última compra de item:', pe)
-          }
-        }
+        // O preço do cadastro do produto (regra "Última compra") é
+        // re-sincronizado DENTRO do serviço createCompra — direto do banco,
+        // para todos os fluxos (individual, lote, espelho da nota IA).
       }
 
       // Marca tudo como gravado antes de qualquer fechamento: se o estado do

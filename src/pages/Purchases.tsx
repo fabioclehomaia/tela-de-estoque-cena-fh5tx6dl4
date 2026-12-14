@@ -15,8 +15,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import { getCompras, createCompra, updateCompra, deleteCompra, Compra } from '@/services/compras'
-import { getProducts, updateProduct, Product } from '@/services/products'
-import { resyncProductPriceAfterPurchaseChange } from '@/services/price-sync'
+import { getProducts, Product } from '@/services/products'
 
 import { getFornecedores, Fornecedor } from '@/services/fornecedores'
 import { getProductPriceHistory, ProductPriceHistory } from '@/services/product_price_history'
@@ -245,38 +244,10 @@ export default function Purchases() {
         payment_term: data.payment_term || undefined,
       }
       if (editingId) {
+        // A re-sincronização do preço do cadastro (regra "Última compra") roda
+        // DENTRO do serviço updateCompra — direto do banco, para todos os fluxos.
         await updateCompra(editingId, payload)
         setIsOpen(false)
-        // Re-sincroniza o preço do cadastro com o da última compra restante
-        // (regra "Última compra"): a edição pode ter corrigido preço, data ou
-        // quantidade da compra que era (ou passou a ser) a última.
-        // Compras da fonte "Eventos" continuam sem alterar o preço do cadastro.
-        try {
-          const edited = compras.find((c) => c.id === editingId)
-          const newProductId = (payload.product_id as string) || edited?.product_id
-          const oldProductId =
-            edited?.product_id && edited.product_id !== newProductId ? edited.product_id : undefined
-          // A compra editada pode ter mudado de produto: ambos precisam de
-          // re-sincronização (o antigo perdeu a compra, o novo pode tê-la ganhado).
-          // Este formulário não lança fonte "Eventos" (compra vinculada é CMV),
-          // mas a categoria da compra original é respeitada por segurança.
-          const editedCostCat = edited?.cost_category || 'CMV'
-          const affectedProductIds = [newProductId, oldProductId].filter(
-            (id): id is string => Boolean(id) && editedCostCat !== 'Eventos',
-          )
-          if (affectedProductIds.length > 0) {
-            // Compra editada já aplicada na lista em memória
-            const comprasAposEdicao = compras.map((c) =>
-              c.id === editingId ? { ...c, ...payload } : c,
-            )
-            for (const pid of affectedProductIds) {
-              await resyncProductPriceAfterPurchaseChange(pid, comprasAposEdicao)
-            }
-          }
-        } catch (priceErr) {
-          console.error('Falha ao re-sincronizar preço do produto após editar compra:', priceErr)
-          toast.warning('Compra atualizada, mas o preço do produto não foi re-sincronizado.')
-        }
         toast.success('Compra atualizada com sucesso!')
       } else {
         // Proteção anti-duplicidade: compra idêntica há menos de 1 minuto
@@ -292,32 +263,12 @@ export default function Purchases() {
         const created = await createCompra(payload)
         // Destaca a compra nova na listagem (o modal fecha logo abaixo)
         setRecentCompraId(created.id)
-
-        // Atualizar o preço do cadastro com o preço unitário da ÚLTIMA compra
-        // vinculada (apenas na criação de nova compra) — regra escolhida pelo
-        // usuário ("Última compra"): sem média ponderada do histórico.
-        // Compras da fonte "Eventos" não atualizam o preço do cadastro.
-        let priceUpdateWarning = false
-        const costCat = created.cost_category || 'CMV'
-        try {
-          const product = products.find((p) => p.id === data.product_id)
-          if (product && costCat !== 'Eventos') {
-            const lastPurchasePrice = Math.round(data.price * 100) / 100
-            await updateProduct(product.id, { price: lastPurchasePrice })
-          }
-        } catch (priceErr) {
-          console.error('Falha ao atualizar preço da última compra do produto:', priceErr)
-          priceUpdateWarning = true
-        }
-
+        // O preço do cadastro (regra "Última compra") é re-sincronizado DENTRO
+        // do serviço createCompra — direto do banco, para todos os fluxos.
         setIsOpen(false)
         toast.success(
-          `Compra de ${formatCurrency(data.quantity * data.price)} gravada com sucesso!` +
-            (priceUpdateWarning ? ' (preço do produto não foi atualizado)' : ''),
+          `Compra de ${formatCurrency(data.quantity * data.price)} gravada com sucesso!`,
         )
-        if (priceUpdateWarning) {
-          toast.warning('Compra registrada, mas não foi possível atualizar o preço do produto.')
-        }
       }
     } catch (e) {
       const errs = extractFieldErrors(e)
@@ -375,27 +326,10 @@ export default function Purchases() {
 
   const handleDelete = async (id: string) => {
     if (!window.confirm('Excluir esta compra?')) return
-    const compraExcluida = compras.find((c) => c.id === id)
     try {
+      // A re-sincronização do preço do cadastro (regra "Última compra") roda
+      // DENTRO do serviço deleteCompra — direto do banco, para todos os fluxos.
       await deleteCompra(id)
-      // Re-sincroniza o preço do cadastro com o da última compra RESTANTE
-      // (regra "Última compra"): a excluída pode ter sido a última. Se não
-      // restar nenhuma, o preço atual do cadastro é mantido — nunca zerado.
-      // Compras da fonte "Eventos" continuam sem alterar o preço do cadastro.
-      if (compraExcluida?.product_id) {
-        try {
-          if ((compraExcluida.cost_category || 'CMV') !== 'Eventos') {
-            const comprasAposExclusao = compras.filter((c) => c.id !== id)
-            await resyncProductPriceAfterPurchaseChange(
-              compraExcluida.product_id,
-              comprasAposExclusao,
-            )
-          }
-        } catch (priceErr) {
-          console.error('Falha ao re-sincronizar preço do produto após excluir compra:', priceErr)
-          toast.warning('Compra excluída, mas o preço do produto não foi re-sincronizado.')
-        }
-      }
       toast.success('Compra excluída')
     } catch {
       toast.error('Erro ao excluir.')

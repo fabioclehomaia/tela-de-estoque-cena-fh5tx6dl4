@@ -1,7 +1,5 @@
-import { createCompra } from '@/services/compras'
-import { updateProduct, Product } from '@/services/products'
-import { Compra, CostCategory } from '@/services/compras'
-import { toast } from 'sonner'
+import { createCompra, Compra, CostCategory } from '@/services/compras'
+import { Product } from '@/services/products'
 
 /** Uma linha do lançamento em lote — produto vinculado ou item avulso. */
 export interface BatchLine {
@@ -31,9 +29,9 @@ export interface BatchLineFailure {
 
 /**
  * Grava as linhas do lote como compras individuais com cabeçalho comum
- * (fornecedor, data, nota fiscal, condição de pagamento) e atualiza o preço do
- * cadastro de cada produto com o preço unitário da ÚLTIMA compra (regra
- * "Última compra" escolhida pelo usuário) — sem média ponderada do histórico.
+ * (fornecedor, data, nota fiscal, condição de pagamento). O preço do cadastro
+ * de cada produto (regra "Última compra") é re-sincronizado DENTRO do serviço
+ * createCompra — direto do banco, para todos os fluxos.
  *
  * Não é transacional no backend (PocketBase grava registro a registro); falhas
  * são coletadas por linha e devolvidas para o usuário reenviar só o que falhou.
@@ -81,26 +79,6 @@ export async function saveBatchCompras(
         reason: (err as Error)?.message || 'Erro desconhecido no backend',
         line,
       })
-      continue // preço do cadastro só faz sentido atualizar se a compra foi gravada
-    }
-
-    // Atualizar o preço do cadastro com o preço unitário da ÚLTIMA compra
-    // vinculada (regra "Última compra" escolhida pelo usuário) — sem média
-    // ponderada do histórico.
-    if (!line.is_avulso && line.product_id) {
-      const product = productsMap.get(line.product_id)
-      if (product) {
-        try {
-          const lastPurchasePrice = Math.round(line.price * 100) / 100
-          await updateProduct(product.id, { price: lastPurchasePrice })
-        } catch (priceErr) {
-          console.warn(
-            'Compra gravada, mas preço da última compra do produto não atualizou:',
-            priceErr,
-          )
-          toast.warning(`Compra de ${label} gravada, mas o preço do produto não foi atualizado.`)
-        }
-      }
     }
   }
 
