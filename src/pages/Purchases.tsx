@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { getCompras, createCompra, updateCompra, deleteCompra, Compra } from '@/services/compras'
 import { getProducts, updateProduct, Product } from '@/services/products'
+import { resyncProductPriceAfterPurchaseChange } from '@/services/price-sync'
 
 import { getFornecedores, Fornecedor } from '@/services/fornecedores'
 import { getProductPriceHistory, ProductPriceHistory } from '@/services/product_price_history'
@@ -246,6 +247,36 @@ export default function Purchases() {
       if (editingId) {
         await updateCompra(editingId, payload)
         setIsOpen(false)
+        // Re-sincroniza o preço do cadastro com o da última compra restante
+        // (regra "Última compra"): a edição pode ter corrigido preço, data ou
+        // quantidade da compra que era (ou passou a ser) a última.
+        // Compras da fonte "Eventos" continuam sem alterar o preço do cadastro.
+        try {
+          const edited = compras.find((c) => c.id === editingId)
+          const newProductId = (payload.product_id as string) || edited?.product_id
+          const oldProductId =
+            edited?.product_id && edited.product_id !== newProductId ? edited.product_id : undefined
+          // A compra editada pode ter mudado de produto: ambos precisam de
+          // re-sincronização (o antigo perdeu a compra, o novo pode tê-la ganhado).
+          // Este formulário não lança fonte "Eventos" (compra vinculada é CMV),
+          // mas a categoria da compra original é respeitada por segurança.
+          const editedCostCat = edited?.cost_category || 'CMV'
+          const affectedProductIds = [newProductId, oldProductId].filter(
+            (id): id is string => Boolean(id) && editedCostCat !== 'Eventos',
+          )
+          if (affectedProductIds.length > 0) {
+            // Compra editada já aplicada na lista em memória
+            const comprasAposEdicao = compras.map((c) =>
+              c.id === editingId ? { ...c, ...payload } : c,
+            )
+            for (const pid of affectedProductIds) {
+              await resyncProductPriceAfterPurchaseChange(pid, comprasAposEdicao)
+            }
+          }
+        } catch (priceErr) {
+          console.error('Falha ao re-sincronizar preço do produto após editar compra:', priceErr)
+          toast.warning('Compra atualizada, mas o preço do produto não foi re-sincronizado.')
+        }
         toast.success('Compra atualizada com sucesso!')
       } else {
         // Proteção anti-duplicidade: compra idêntica há menos de 1 minuto
@@ -344,8 +375,27 @@ export default function Purchases() {
 
   const handleDelete = async (id: string) => {
     if (!window.confirm('Excluir esta compra?')) return
+    const compraExcluida = compras.find((c) => c.id === id)
     try {
       await deleteCompra(id)
+      // Re-sincroniza o preço do cadastro com o da última compra RESTANTE
+      // (regra "Última compra"): a excluída pode ter sido a última. Se não
+      // restar nenhuma, o preço atual do cadastro é mantido — nunca zerado.
+      // Compras da fonte "Eventos" continuam sem alterar o preço do cadastro.
+      if (compraExcluida?.product_id) {
+        try {
+          if ((compraExcluida.cost_category || 'CMV') !== 'Eventos') {
+            const comprasAposExclusao = compras.filter((c) => c.id !== id)
+            await resyncProductPriceAfterPurchaseChange(
+              compraExcluida.product_id,
+              comprasAposExclusao,
+            )
+          }
+        } catch (priceErr) {
+          console.error('Falha ao re-sincronizar preço do produto após excluir compra:', priceErr)
+          toast.warning('Compra excluída, mas o preço do produto não foi re-sincronizado.')
+        }
+      }
       toast.success('Compra excluída')
     } catch {
       toast.error('Erro ao excluir.')
