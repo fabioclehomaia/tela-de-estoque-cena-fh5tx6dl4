@@ -6,20 +6,36 @@ import { isProcessedProduct } from '@/lib/processed-products'
 import { CostCategoryType } from '@/lib/cost-categories'
 import { StockAdjustment } from '@/services/stock_adjustments'
 import { EventStockExit } from '@/services/event_stock_exits'
-import { endOfDay } from 'date-fns'
 import { getStockAtDate, getEventExitsInRange } from '@/lib/stock-time-machine'
 
 export { getStockAtDate }
 
 /**
- * Marco temporal do FIM do período de CMV: 23:59:59.999 do último dia.
+ * Marco temporal do FIM do período de CMV: último milissegundo do último dia.
  * O estoque final é lido nesse marco (e não em 00:00 do último dia) para que a
  * contagem de FECHAMENTO feita durante o último dia entre como estoque final
  * do período — e, por continuidade, como estoque inicial do período seguinte.
  * O estoque inicial (00:00 do primeiro dia) e o filtro de compras permanecem
  * exatamente como estavam.
+ *
+ * IMPORTANTE — fuso: as datas do período chegam como `new Date('yyyy-MM-dd')`
+ * (meia-noite UTC) e os timestamps do banco são gravados no relógio de parede
+ * com sufixo Z (ex.: contagem das 21h42 de 13/12 → '2026-12-13 21:42:45.589Z').
+ * Todo o sistema compara nesses marcos de dia UTC; usar endOfDay() do date-fns
+ * aqui (fuso LOCAL do navegador, UTC−3) virava "23:59 do dia 13" = 13/12
+ * 02:59:59Z e as contagens de fechamento da noite do último dia ficavam FORA
+ * do estoque final (EI = EF e CMV = compras). Por isso o marco é construído
+ * direto em UTC, sem depender do fuso do dispositivo.
  */
-const periodEndMarker = (endDate: Date): Date => endOfDay(endDate)
+const MS_IN_DAY = 86_400_000
+const periodEndMarker = (endDate: Date): Date => {
+  const utcDayStart = Date.UTC(
+    endDate.getUTCFullYear(),
+    endDate.getUTCMonth(),
+    endDate.getUTCDate(),
+  )
+  return new Date(utcDayStart + MS_IN_DAY - 1)
+}
 
 export interface CMVBreakdown {
   product: Product
@@ -208,8 +224,9 @@ export function calculateProductConsumption(
     adjustments,
     eventExits,
   )
-  // Estoque final no marco de virada do dia (23:59:59.999 do último dia):
-  // contagem de fechamento do último dia entra no período.
+  // Estoque final no marco de virada do dia (23:59:59.999 do último dia, em
+  // UTC — ver periodEndMarker): contagem de fechamento do último dia entra
+  // no período.
   const estoqueFinalQtd = getStockAtDate(
     product.id,
     periodEndMarker(endDate),
