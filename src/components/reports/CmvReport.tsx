@@ -180,6 +180,10 @@ export function CmvReport({
   // Cálculo de CMV para todos os produtos compatíveis no período. Os ajustes
   // de estoque entram pela DATA DA CONTAGEM retificada (CMV retroativo): um
   // ajuste gravado hoje sobre uma contagem do período altera o resultado.
+  // Filtro de CATEGORIA de produto ativo (do topo ou o local): as compras
+  // avulsas (sem produto vinculado) ficam FORA do CMV filtrado — elas não
+  // têm categoria para conferir; o valor excluído vira aviso no relatório.
+  const isCategoryFilterActive = selectedCategoryIds.length > 0 || categoryId !== 'all'
   const cmvResult = useMemo(() => {
     if (!startDate || !endDate) return null
     return calculateCMV(
@@ -194,6 +198,8 @@ export function CmvReport({
       // 'all' = comportamento padrão (matéria-prima 'CMV'); um tipo de
       // despesa isola os itens daquele tipo.
       costCategory === 'all' ? undefined : costCategory,
+      // Avulsas só entram no CMV filtrado quando NÃO há filtro de categoria.
+      isCategoryFilterActive,
     )
   }, [
     categoryFilteredProducts,
@@ -205,6 +211,7 @@ export function CmvReport({
     adjustments,
     eventExits,
     costCategory,
+    isCategoryFilterActive,
   ])
 
   // CMV TOTAL do período, calculado sobre TODOS os produtos — independe dos
@@ -228,6 +235,12 @@ export function CmvReport({
     categoryId !== 'all' ||
     costCategory !== 'all' ||
     productSearch.trim().length > 0
+
+  // Aviso discreto de visibilidade: com filtro de CATEGORIA ativo, as compras
+  // avulsas (sem produto vinculado) ficam fora do CMV filtrado — quando existe
+  // valor deixado de fora no período, informamos quanto é.
+  const avulsasForaDoFiltro = cmvResult?.comprasAvulsasExcluded || 0
+  const showAvulsasWarning = isCategoryFilterActive && avulsasForaDoFiltro > 0
 
   // Participação da seleção filtrada (categorias do topo, categoria local e/ou
   // busca) no CMV total do período. Quando o filtro de TIPO DE DESPESA está
@@ -615,6 +628,19 @@ export function CmvReport({
                 </span>
               </CardContent>
             </Card>
+          )}
+
+          {/* Aviso discreto: compras avulsas (sem produto) fora do filtro de categoria */}
+          {showAvulsasWarning && (
+            <div className="flex items-start gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-600">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
+              <span role="note">
+                Há <strong>{formatCurrency(avulsasForaDoFiltro)}</strong> em compras avulsas (sem
+                produto vinculado) no período que ficam <strong>fora</strong> do CMV filtrado por
+                categoria — elas não têm categoria para conferir. Sem filtro de categoria, elas
+                voltam a entrar no CMV total como sempre.
+              </span>
+            </div>
           )}
 
           {/* Grid de Balanço de Estoque Monetário */}

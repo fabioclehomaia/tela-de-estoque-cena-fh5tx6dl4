@@ -60,6 +60,9 @@ export interface CMVResult {
   totalCMV: number
   comprasAvulsasCMV?: number
   comprasAvulsasCount?: number
+  /** Valor de compras avulsas (sem produto) no período que ficou FORA do CMV por causa do filtro de categoria. */
+  comprasAvulsasExcluded?: number
+  comprasAvulsasExcludedCount?: number
 }
 
 export interface ProductConsumptionDetail {
@@ -298,6 +301,12 @@ export function calculateCMV(
   //  − um tipo de `cost_category` (ex.: 'Operacional'): isola os itens
   //    DESSE tipo. A regra de cálculo por produto não muda — apenas quem entra.
   costSourceFilter?: CmvCostSourceFilter,
+  // Quando um filtro de CATEGORIA de produto está ativo, as compras avulsas
+  // (sem produto vinculado) ficam FORA do CMV filtrado: elas não têm produto,
+  // logo nenhuma categoria para conferir. Sem filtro de categoria, entra como
+  // sempre. O valor deixado de fora volta em `comprasAvulsasExcluded` para o
+  // aviso de visibilidade do relatório.
+  categoryFilterActive?: boolean,
 ): CMVResult {
   // Processados ENTRAM no breakdown e nos totais, com regra própria:
   //   CMV = (estoque inicial − estoque final) × preço do cadastro,
@@ -388,22 +397,37 @@ export function calculateCMV(
     }
   })
 
-  // Compras avulsas (sem produto vinculado) no período, na fonte de custo
-  // selecionada: padrão/`cmv_raw_material` = só 'CMV'; com filtro por tipo,
-  // apenas as daquele tipo (mesma regra dos produtos acima).
-  const avulsasCMV = compras.filter((c) => {
+  // Compras avulsas (sem produto vinculado) no período. Com filtro por TIPO de
+  // despesa: apenas as daquele tipo (padrão/`cmv_raw_material` = só 'CMV'),
+  // mesma regra dos produtos acima — comportamento preservado (v0.0.135).
+  const avulsasInPeriod = compras.filter((c) => {
     if (!c.is_avulsa && c.product_id) return false
-    const costCat = c.cost_category || 'CMV'
-    if (costSourceFilter && costSourceFilter !== 'cmv_raw_material') {
-      if (costCat !== costSourceFilter) return false
-    } else if (costCat !== 'CMV') {
-      return false
-    }
     const d = new Date(c.date.split(' ')[0])
     return d >= startDate && d <= endDate
   })
+  const avulsaMatchesCostSource = (c: Compra) => {
+    const costCat = c.cost_category || 'CMV'
+    if (costSourceFilter && costSourceFilter !== 'cmv_raw_material') {
+      return costCat === costSourceFilter
+    }
+    return costCat === 'CMV'
+  }
+
+  // Com filtro de CATEGORIA ativo, NENHUMA avulsa entra no CMV filtrado: elas
+  // não têm produto, logo nenhuma categoria para conferir — entrariam todas,
+  // de qualquer tipo, vazando para o total filtrado.
+  const avulsasCMV = categoryFilterActive ? [] : avulsasInPeriod.filter(avulsaMatchesCostSource)
+  // Deixadas de fora PELO filtro de categoria (ou seja, as que a regra de tipo
+  // deixaria entrar): viram o aviso de visibilidade, não entram no total.
+  const avulsasExcluded = categoryFilterActive
+    ? avulsasInPeriod.filter(avulsaMatchesCostSource)
+    : []
 
   const totalAvulsasCMV = avulsasCMV.reduce((sum, c) => sum + (c.quantity || 1) * (c.price || 0), 0)
+  const totalAvulsasExcluded = avulsasExcluded.reduce(
+    (sum, c) => sum + (c.quantity || 1) * (c.price || 0),
+    0,
+  )
 
   const produtosTotalInicial = breakdown.reduce((s, b) => s + b.estoqueInicial, 0)
   const produtosTotalCompras = breakdown.reduce((s, b) => s + b.compras, 0)
@@ -418,5 +442,7 @@ export function calculateCMV(
     totalCMV: produtosTotalCMV + totalAvulsasCMV,
     comprasAvulsasCMV: totalAvulsasCMV,
     comprasAvulsasCount: avulsasCMV.length,
+    comprasAvulsasExcluded: totalAvulsasExcluded,
+    comprasAvulsasExcludedCount: avulsasExcluded.length,
   }
 }
