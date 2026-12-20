@@ -48,6 +48,7 @@ import { useInventoryCounts } from '@/hooks/use-inventory-counts'
 import { getFaturamentos, Faturamento } from '@/services/faturamento'
 import { calculateCMV } from '@/lib/cmv-utils'
 import { COST_CATEGORIES, CostCategoryType } from '@/lib/cost-categories'
+import { dayEndMarker, dayStartMarker } from '@/lib/pure-date'
 
 const formatCurrency = (v: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v)
@@ -322,12 +323,16 @@ export function CmvReport({
     return Boolean(productSearch.trim()) && displayedBreakdown.length === 1
   }, [productSearch, displayedBreakdown])
 
+  // Faturamento do período: comparação por DATA PURA de calendário (o serviço
+  // já devolve period_start/period_end como yyyy-MM-dd). Um faturamento entra
+  // quando seus dias de calendário cruza o período selecionado — dia exato,
+  // sem marco de hora/fuso (o período aqui é inclusivo: 07–13 inclui o 07 e o 13).
   const faturamento = useMemo(() => {
     if (!startDate || !endDate) return null
     return faturamentos.find((f) => {
-      const fStart = safeDate(f.period_start)
-      const fEnd = safeDate(f.period_end)
-      return fStart <= safeDate(endDate) && fEnd >= safeDate(startDate)
+      const fStart = dayStartMarker(f.period_start)
+      const fEnd = dayEndMarker(f.period_end)
+      return fStart <= dayEndMarker(endDate) && fEnd >= dayStartMarker(startDate)
     })
   }, [faturamentos, startDate, endDate])
 

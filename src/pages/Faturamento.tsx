@@ -2,8 +2,8 @@ import { useState, useEffect } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { format } from 'date-fns'
 import { Plus, Edit, Trash2, DollarSign } from 'lucide-react'
+import { toDateOnly, todayYmd } from '@/lib/pure-date'
 import {
   getFaturamentos,
   createFaturamento,
@@ -41,6 +41,12 @@ const schema = z.object({
 
 const formatCurrency = (v: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v)
+
+/** Data pura (yyyy-MM-dd) exibida como dd/MM/yyyy — sem new Date, sem fuso. */
+const formatDateYmd = (ymd: string) => {
+  const [y, m, d] = ymd.split('-')
+  return ymd ? `${d}/${m}/${y}` : ''
+}
 
 export default function Faturamento() {
   const [records, setRecords] = useState<FaturamentoType[]>([])
@@ -81,8 +87,9 @@ export default function Faturamento() {
   const handleEdit = (f: FaturamentoType) => {
     setEditingId(f.id)
     form.reset({
-      period_start: f.period_start ? f.period_start.split(' ')[0] : '',
-      period_end: f.period_end ? f.period_end.split(' ')[0] : '',
+      // Data PURA vinda do serviço: já é yyyy-MM-dd do dia que o usuário digitou.
+      period_start: f.period_start ? toDateOnly(f.period_start) : '',
+      period_end: f.period_end ? toDateOnly(f.period_end) : '',
       value: f.value || 0,
     })
     setIsOpen(true)
@@ -116,7 +123,10 @@ export default function Faturamento() {
               className="bg-emerald-600 hover:bg-emerald-700"
               onClick={() => {
                 setEditingId(null)
-                form.reset({ period_start: period.start, period_end: period.end, value: 0 })
+                // Sem período escolhido ainda, começa do dia de hoje (data pura).
+                const start = period.start || todayYmd()
+                const end = period.end || todayYmd()
+                form.reset({ period_start: start, period_end: end, value: 0 })
               }}
             >
               <Plus className="w-4 h-4 mr-2" /> Novo Faturamento
@@ -195,8 +205,8 @@ export default function Faturamento() {
             <div className="flex flex-col">
               <span className="font-semibold text-zinc-900">{formatCurrency(f.value)}</span>
               <span className="text-sm text-zinc-500">
-                {f.period_start ? format(new Date(f.period_start), 'dd/MM/yyyy') : ''} —{' '}
-                {f.period_end ? format(new Date(f.period_end), 'dd/MM/yyyy') : ''}
+                {formatDateYmd(toDateOnly(f.period_start))} —{' '}
+                {formatDateYmd(toDateOnly(f.period_end))}
               </span>
             </div>
             <div className="flex items-center gap-2">
