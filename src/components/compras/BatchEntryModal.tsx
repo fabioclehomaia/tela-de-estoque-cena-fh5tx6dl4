@@ -10,6 +10,7 @@ import { ProductSearchCombobox } from '@/components/compras/ProductSearchCombobo
 import { PriceVariationAlert } from '@/components/compras/PriceVariationAlert'
 import { checkPriceVariation } from '@/lib/price-variation'
 import { saveBatchCompras, BatchLine, BatchHeader, BatchLineFailure } from '@/lib/batch-save'
+import { COST_CATEGORIES as ALL_COST_CATEGORIES } from '@/lib/cost-categories'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -24,16 +25,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-const COST_CATEGORIES: CostCategory[] = [
-  'CMV',
-  'Manutenção predial',
-  'Utensílios',
-  'Alimentação de funcionários',
-  'Limpeza',
-  'Descartáveis',
-  'Decoração',
-  'Operacional',
-]
+const COST_CATEGORIES: CostCategory[] = [...ALL_COST_CATEGORIES]
 
 const formatCurrency = (v: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v)

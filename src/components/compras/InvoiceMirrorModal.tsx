@@ -42,17 +42,9 @@ import {
 } from '@/components/ui/select'
 import { Checkbox } from '@/components/ui/checkbox'
 import { isProcessedProduct } from '@/lib/processed-products'
+import { COST_CATEGORIES as ALL_COST_CATEGORIES } from '@/lib/cost-categories'
 
-const COST_CATEGORIES: CostCategory[] = [
-  'CMV',
-  'Manutenção predial',
-  'Utensílios',
-  'Alimentação de funcionários',
-  'Limpeza',
-  'Descartáveis',
-  'Decoração',
-  'Operacional',
-]
+const COST_CATEGORIES: CostCategory[] = [...ALL_COST_CATEGORIES]
 
 export interface ExtractedItem {
   id: string
@@ -427,6 +419,12 @@ export function InvoiceMirrorModal({
             payload.supplier_id = finalSupplierId
           }
           payload.is_avulsa = false
+          // Fonte de custo escolhida no espelho (ex: "Eventos") é gravada na
+          // compra: fora do CMV e sem re-sincronizar o preço do cadastro
+          // (regras que vivem dentro do serviço createCompra).
+          if (it.cost_category) {
+            payload.cost_category = it.cost_category
+          }
         }
 
         try {

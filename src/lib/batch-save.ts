@@ -31,7 +31,9 @@ export interface BatchLineFailure {
  * Grava as linhas do lote como compras individuais com cabeçalho comum
  * (fornecedor, data, nota fiscal, condição de pagamento). O preço do cadastro
  * de cada produto (regra "Última compra") é re-sincronizado DENTRO do serviço
- * createCompra — direto do banco, para todos os fluxos.
+ * createCompra — direto do banco, para todos os fluxos. Compras da fonte
+ * "Eventos" nunca alteram o preço do cadastro (a regra também vive dentro de
+ * createCompra) e não entram no CMV.
  *
  * Não é transacional no backend (PocketBase grava registro a registro); falhas
  * são coletadas por linha e devolvidas para o usuário reenviar só o que falhou.
@@ -59,6 +61,11 @@ export async function saveBatchCompras(
       supplier_id: header.supplier_id || undefined,
       product_id: line.is_avulso ? undefined : line.product_id,
       is_avulsa: line.is_avulso,
+      // Fonte de custo: gravada sempre que a linha traz uma — é o que marca a
+      // linha como "Eventos" (fora do CMV, sem re-sincronizar preço). Para
+      // linhas de produto, a categoria efetiva continua vinda do cadastro do
+      // produto quando a compra não traz a própria (regra do filtro/CMV).
+      ...(line.cost_category ? { cost_category: line.cost_category } : {}),
     }
     if (line.is_avulso) {
       payload.description = line.description?.trim()
